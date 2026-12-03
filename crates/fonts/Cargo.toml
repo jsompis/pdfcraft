@@ -22,3 +22,6 @@ unicode-bidi = "0.3"
 [build-dependencies]
 # `build.rs` reads each craft-fonts manifest with its parser, so the table carries the face index and role.
 craft-fonts-build = { workspace = true }
+# The opt-in Thai build contract validates the actual face, not just its manifest label.
+# Already used by this crate at runtime; no new dependency version.
+skrifa = "0.44"

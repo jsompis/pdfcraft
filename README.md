@@ -408,6 +408,13 @@ cargo xtask demo-pdf                              # build the showcase PDF used 
 cargo xtask screenshots                           # regenerate every screenshot in this README
 ```
 
+For this integration branch, the ordinary `cargo xtask models` then
+`cargo run --release --locked -p pdfcraft` recipe again allows automatic Thai
+font discovery when the optional build checkout is missing. The earlier
+integration-only text-box failure and its scoped validation are documented in
+[Thai text-box repair](docs/thai-textbox-repair.md). No extra font environment
+is required to fix that regression.
+
 The interface language is chosen in **Menu → Edit → Preferences…** (Command-comma on macOS,
 Ctrl-comma elsewhere, also with no document open; Auto follows the system language;
 see [docs/localization.md](docs/localization.md)) and saved. Japanese covers commands,

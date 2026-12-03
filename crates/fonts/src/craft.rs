@@ -127,12 +127,15 @@ fn set_discovered_thai_fonts(list: Vec<ThaiFontEntry>) {
 pub fn font_directories() -> Vec<std::path::PathBuf> {
     let mut dirs = Vec::new();
 
-    // 1. Explicit environment variable overrides
-    if let Some(env_dir) =
-        std::env::var_os("PDFCRAFT_FONTS_DIR").or_else(|| std::env::var_os("PDFCRAFT_THAI_FONTS_DIR")).or_else(|| std::env::var_os("CRAFT_FONTS_DIR"))
-    {
+    // Only runtime overrides constrain discovery. Cargo supplies CRAFT_FONTS_DIR as an
+    // optional build hint, even when its default checkout does not exist.
+    if let Some(env_dir) = std::env::var_os("PDFCRAFT_FONTS_DIR").or_else(|| std::env::var_os("PDFCRAFT_THAI_FONTS_DIR")) {
         // An explicit directory is authoritative: do not also scan unrelated host fonts.
         return vec![std::path::PathBuf::from(env_dir)];
+    }
+
+    if let Some(build_hint) = std::env::var_os("CRAFT_FONTS_DIR") {
+        dirs.push(std::path::PathBuf::from(build_hint));
     }
 
     // 2. Executable-relative paths (next to executable, or in ancestor directories for target/debug builds)
@@ -535,7 +538,7 @@ fn auto_init_thai_font() -> Option<&'static CraftFont> {
     }
 
     // An explicit search directory must also constrain the fallback.
-    if ["PDFCRAFT_FONTS_DIR", "PDFCRAFT_THAI_FONTS_DIR", "CRAFT_FONTS_DIR"].iter().any(|key| std::env::var_os(key).is_some()) {
+    if ["PDFCRAFT_FONTS_DIR", "PDFCRAFT_THAI_FONTS_DIR"].iter().any(|key| std::env::var_os(key).is_some()) {
         return None;
     }
     // 3. Fallback to host system font
@@ -839,6 +842,33 @@ pub(crate) static THAI_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new((
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn build_font_hint_does_not_hide_default_runtime_directories() {
+        let mode = std::env::var("PDFCRAFT_DISCOVERY_TEST_CHILD").ok();
+        if let Some(mode) = mode {
+            let missing = std::path::PathBuf::from("missing-build-checkout-for-discovery-test");
+            if mode == "runtime-override" {
+                assert_eq!(font_directories(), vec![missing]);
+            } else {
+                let built_in = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts").canonicalize().unwrap();
+                assert!(font_directories().contains(&built_in), "a stale Cargo build hint must not hide runtime font directories");
+            }
+            return;
+        }
+        for mode in ["build-hint", "runtime-override"] {
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            child.args(["--exact", "craft::tests::build_font_hint_does_not_hide_default_runtime_directories", "--nocapture"]);
+            for key in ["PDFCRAFT_FONTS_DIR", "PDFCRAFT_THAI_FONTS_DIR"] {
+                child.env_remove(key);
+            }
+            child.env("CRAFT_FONTS_DIR", "missing-build-checkout-for-discovery-test").env("PDFCRAFT_DISCOVERY_TEST_CHILD", mode);
+            if mode == "runtime-override" {
+                child.env("PDFCRAFT_FONTS_DIR", "missing-build-checkout-for-discovery-test");
+            }
+            assert!(child.status().unwrap().success(), "{mode}");
+        }
+    }
 
     #[test]
     fn cjk_fallback_order_follows_the_ui_language() {
