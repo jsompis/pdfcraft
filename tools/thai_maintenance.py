@@ -234,7 +234,7 @@ def promote(args):
     git("merge", "--no-ff", "-m", "merge: promote qualified Thai candidate without rewriting history", head)
     require(git("rev-parse", "HEAD^{tree}") == receipt["tree"], "Merged tree differs from qualified tree")
     clean(ROOT)
-    print("PROMOTED; publication is separate and explicit: git push origin thai-support")
+    print("PROMOTED; publish the reviewed base + thai-support pair atomically; see docs/thai-maintenance.md")
 
 
 def main():

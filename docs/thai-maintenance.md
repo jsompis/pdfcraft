@@ -2,23 +2,32 @@
 
 ## Branches and custody
 
-- `upstream-main` is a pristine snapshot of official `storytold/pdfcraft/main`.
-  It contains no Thai or maintenance commits. It is not the chosen release base.
+GitHub stores exactly two maintained branches:
+
+- `base` is the pristine official release used by the qualified Thai branch:
+  currently v0.23.2, `1955e5635f37405e001a086eb00f06762d3296a7`.
+  Its tree contains no Thai or maintenance changes. It is not latest upstream main.
 - `thai-support` is the stable working branch, independent of version naming.
   Its currently qualified base is **v0.23.2**, commit
   `1955e5635f37405e001a086eb00f06762d3296a7`. The base and source pins are in
   `thai-maintenance.json`; the branch name does not claim all-version compatibility.
-- `thai-candidate/...` branches are fresh applications of the ordered Thai series
-  to an explicitly reviewed upstream tag. Validate these before promotion.
-- `integrate/v0.23.2-full-thai-branch` at
-  `a6cd6750e853fd6918fdaa15b86ac3d6b2817388` is the preserved historical full
-  16-commit fork integration. It is not the future maintenance path. Printing and
-  source agent/build configuration from that branch are absent from Thai support.
+- `thai-candidate/...` branches are LOCAL fresh applications of the ordered Thai
+  series to an explicitly reviewed upstream tag. Validate before promotion;
+  do not publish extra candidate branches.
 
-The existing repository can follow upstream Git history without recreating it
-with GitHub's Fork button. Its GitHub default branch is not changed by this
-procedure. Repository Actions/settings, releases, tags and upstream publication
-are outside this procedure.
+`thai-support` is the GitHub default. The existing local `upstream-main` snapshot
+and historical `integrate/v0.23.2-full-thai-branch` at
+`a6cd6750e853fd6918fdaa15b86ac3d6b2817388` are retained locally, not extra
+GitHub branches. The full 16-commit integration is not the future maintenance
+path. Its printing and source agent/build configuration changes are absent from
+Thai support. Removed remote branch tips are additionally retained under local
+`refs/archive/` with inventory receipts in the common Git directory; do not
+publish these archives or delete local branches/worktrees as part of cleanup.
+
+The existing repository follows upstream Git history without recreating it with
+GitHub's Fork button. Repository Actions/settings, releases, tags and upstream
+publication are outside this maintenance procedure. The separately authorized
+GitHub default change does not grant the entrypoint settings authority.
 
 ## Current qualification
 
@@ -48,23 +57,19 @@ git remote set-url --push upstream disabled://read-only
 The maintenance entrypoint checks both identities and requires that upstream push
 sentinel. It never pushes anything. Publish only to `origin`, explicitly.
 
-To refresh the pristine mirror, inspect official main, fetch it, compare the
-expected full SHA, and require a fast-forward from the previous snapshot. Stop
-if upstream rewrote history or the destination already has another lineage.
-Never merge Thai/metadata into `upstream-main`:
+Keep official tracking local; no GitHub upstream mirror branch is required.
+Read-only upstream main inspection, if needed, is separate from release selection:
 
 ```sh
 git ls-remote upstream refs/heads/main
 git fetch --no-tags upstream main
 git rev-parse upstream/main
-# Compare with the reviewed SHA; then from a separate clean mirror worktree:
-git merge --ff-only upstream/main
-# Only after checking the byte-exact tree and remote destination:
-git push origin upstream-main
 ```
 
-Do not run that merge on `thai-support`. Initial mirror preparation and subsequent
-updates are explicit operator steps, not automatic or scheduled upgrades.
+Fetching main never advances `base` or `thai-support`. Do not merge it into the
+stable branch as a substitute for a fresh release-based Thai candidate. Update
+the two published branches together only after the candidate qualifies below.
+Never publish `upstream-main`, candidate or archive refs to origin.
 
 ## Upgrade using the maintained Thai delta
 
@@ -143,8 +148,7 @@ python3 tools/thai_maintenance.py promote \
 git status --porcelain=v1
 git show --no-patch --format=fuller HEAD
 git remote get-url --push origin
-git push origin thai-support
-git ls-remote origin refs/heads/thai-support
+# Publish the coherent base + Thai pair as described below, not just one branch.
 ```
 
 Promotion pins the verified candidate HEAD/tree and log hashes, previews the merge
@@ -158,6 +162,35 @@ The tool does not manufacture a candidate tree with an ours merge or forced tree
 overwrite. If that cannot be achieved, report the concrete conflict for a
 maintainer decision rather than rewriting history.
 
-Verify the published branch SHA equals the local merge SHA. Do not force-push or
-advance stable just because upstream-main moved. Publication is explicit and
+## Publish exactly base + thai-support
+
+After qualification/promotion, read the reviewed base SHA from
+`thai-maintenance.json` and the local stable HEAD. Inspect the current remote
+pair and pin both full SHAs. Check both changes are fast-forwards before the
+atomic push; stop for a maintainer decision if either lineage rewrote history.
+Do not silently substitute latest main for the chosen release base.
+
+```sh
+git ls-remote --symref origin HEAD refs/heads/base refs/heads/thai-support
+# Fill these from reviewed metadata and the fresh remote observation:
+NEW_BASE=<reviewed-release-commit>
+OLD_BASE=<observed-remote-base-commit>
+OLD_THAI=<observed-remote-thai-support-commit>
+NEW_THAI=$(git rev-parse thai-support)
+git merge-base --is-ancestor "$OLD_BASE" "$NEW_BASE"
+git merge-base --is-ancestor "$OLD_THAI" "$NEW_THAI"
+git merge-base --is-ancestor "$NEW_BASE" "$NEW_THAI"
+# Run only after ALL checks succeed. Exact leases are CAS guards, not permission
+# to rewrite history; the explicit ancestor checks above remain mandatory.
+git push --atomic \\\n  --force-with-lease=refs/heads/base:"$OLD_BASE" \\\n  --force-with-lease=refs/heads/thai-support:"$OLD_THAI" \\\n  origin "$NEW_BASE":refs/heads/base "$NEW_THAI":refs/heads/thai-support
+git ls-remote --symref origin HEAD 'refs/heads/*'
+```
+
+Require exactly those two branch names, default HEAD pointing to `thai-support`,
+`base` equal to the reviewed release commit/tree, and the published stable SHA
+equal to the local qualified merge plus any separately checked metadata-only
+commits. Do not include extra refspecs or use broad force/mirror pushes. A race
+rejects the paired push; observe fresh state before deciding what to do next.
+
+The documented v0.24.0 example remains untested. Publication is explicit and
 separate from testing; no bot, scheduler or CI dispatch is installed.

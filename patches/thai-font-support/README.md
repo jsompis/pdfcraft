@@ -32,9 +32,10 @@ The nine selected Thai source commits are listed in
 `docs/thai-font-support.md`. `source-commits.txt` records all sixteen source-only
 commits for comparison, not the selected patch scope. Printing, .agent/,
 .cargo/config.toml changes, workflows and standalone style commits are excluded.
-The preserved full integration branch is a different historical result; its
-[documentation](https://github.com/jsompis/pdfcraft/blob/integrate/v0.23.2-full-thai-branch/docs/full-branch-integration.md)
-is not part of this Thai-only feature.
+The full integration is a different historical result, preserved locally rather
+than as an additional GitHub branch. In the original maintained clone, inspect
+its documentation with `git show integrate/v0.23.2-full-thai-branch:docs/full-branch-integration.md`;
+that historical report is not part of this Thai-only feature.
 
 Artifact/provenance/maintenance commits follow the feature commits separately:
 these mailbox patches do not recursively contain this directory or the
@@ -96,4 +97,7 @@ or new font binary is exported with this package.
 No full workspace/clippy suite, interactive GUI/accessibility, desktop release
 package or all-platform qualification is claimed. Font selection remains
 process-global. No upgrade job, GitHub settings change or CI dispatch is
-installed. The old full integration branch and repository default remain intact.
+installed. GitHub keeps exactly `base` (the pristine chosen release) and
+`thai-support` (the default); historical branch tips and the old full integration
+are retained locally. Future upgrades qualify a new candidate and publish the
+base/Thai pair together, without extra GitHub mirror or candidate branches.
