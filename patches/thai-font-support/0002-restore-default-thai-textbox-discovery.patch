@@ -1,0 +1,398 @@
+From 88867975f3ed1215aad5324580c6fac60a0ab546 Mon Sep 17 00:00:00 2001
+From: OpenClaw <openclaw@localhost>
+Date: Fri, 4 Dec 2026 01:07:52 +0700
+Subject: [PATCH] fix: restore default Thai discovery for text-box annotations
+
+The source fork continued runtime discovery after the optional Cargo font hint; the previous integration returned early and disabled host fallback. Restore default behavior without changing the user models/run recipe. Source/default FreeText probe passes, broken merge reproduces the exact error, repaired probe passes without supplied font environment. Add qualified FreeText appearance/save/reopen/render and missing/invalid-font checks, plus an independent opt-in real-Thai build contract. Preserve source history and existing Hans requirements.
+---
+ Cargo.lock                      |   1 +
+ README.md                       |   7 +++
+ crates/annot/Cargo.toml         |   2 +
+ crates/annot/src/tests.rs       |  19 +++++-
+ crates/fonts/Cargo.toml         |   3 +
+ crates/fonts/build.rs           |  50 ++++++++++++++-
+ crates/fonts/src/craft.rs       |  40 ++++++++++--
+ crates/fonts/src/shaped_text.rs |   8 ++-
+ docs/thai-textbox-repair.md     | 105 ++++++++++++++++++++++++++++++++
+ 9 files changed, 223 insertions(+), 12 deletions(-)
+ create mode 100644 docs/thai-textbox-repair.md
+
+diff --git a/Cargo.lock b/Cargo.lock
+index 652cc3539fc5011390e9ce260ec446d373c93e97..fd488a11bc30044f9237ee3ae99999268cc1b31f 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -6204,6 +6204,7 @@ dependencies = [
+  "pdfcraft-fonts",
+  "pdfcraft-geom",
+  "pdfcraft-model",
++ "pdfcraft-render",
+  "proptest",
+  "thiserror 2.0.21",
+ ]
+diff --git a/README.md b/README.md
+index 3763d32ecc6b501123f97658533fd632d54ae4e2..8ec14880be2d28bc1dc3637c432459c35a7eba78 100644
+--- a/README.md
++++ b/README.md
+@@ -408,6 +408,13 @@ cargo xtask demo-pdf                              # build the showcase PDF used
+ cargo xtask screenshots                           # regenerate every screenshot in this README
+ ```
+ 
++For this integration branch, the ordinary `cargo xtask models` then
++`cargo run --release --locked -p pdfcraft` recipe again allows automatic Thai
++font discovery when the optional build checkout is missing. The earlier
++integration-only text-box failure and its scoped validation are documented in
++[Thai text-box repair](docs/thai-textbox-repair.md). No extra font environment
++is required to fix that regression.
++
+ The interface language is chosen in **Menu → Edit → Preferences…** (Command-comma on macOS,
+ Ctrl-comma elsewhere, also with no document open; Auto follows the system language;
+ see [docs/localization.md](docs/localization.md)) and saved. Japanese covers commands,
+diff --git a/crates/annot/Cargo.toml b/crates/annot/Cargo.toml
+index 1d09f0f8bc265aaba82847cff0b6935343a22142..f38ed8970a986801d058528e4e0df916544b5e2e 100644
+--- a/crates/annot/Cargo.toml
++++ b/crates/annot/Cargo.toml
+@@ -18,6 +18,8 @@ thiserror = { workspace = true }
+ 
+ [dev-dependencies]
+ hayro-syntax = { workspace = true }
++# Exercise saved FreeText appearances through the actual rasterizer.
++pdfcraft-render = { workspace = true }
+ # Property tests over generated annotation geometry and metadata (`tests/properties.rs`). Same
+ # workspace dependency the sibling test suites already carry: `crates/cos/Cargo.toml` declares it as
+ # `proptest = { workspace = true }`, and `crates/crypt`/`crates/filters` use the dotted form
+diff --git a/crates/annot/src/tests.rs b/crates/annot/src/tests.rs
+index 2a84263cdd90fc71014bfffcd9023ae18e9d643b..f2c284b91f88dccf84e660a6efc0583bdfde81f3 100644
+--- a/crates/annot/src/tests.rs
++++ b/crates/annot/src/tests.rs
+@@ -5474,6 +5474,11 @@ fn baselines(content: &str) -> Vec<f64> {
+ /// 1.2 em lines boxes are sized by. A build without a Thai face refuses the text, saying why.
+ #[test]
+ fn thai_in_fill_sign_text_and_text_boxes_is_drawn_from_the_thai_face() {
++    if let Ok(expected) = std::env::var("PDFCRAFT_TEST_THAI_EXPECT") {
++        let present = pdfcraft_fonts::document_thai_font().is_some();
++        assert_eq!(present, expected == "present", "qualification must exercise the requested real-font or missing-font branch");
++        eprintln!("qualified Thai fixture: {expected}");
++    }
+     let mut doc = fixture();
+     // Each line has the face's highest stack (น้ำ) and deepest descender (ฎู).
+     let thai = "น้ำฎู บุญ\nปั้นน้ำฎู";
+@@ -5495,7 +5500,7 @@ fn thai_in_fill_sign_text_and_text_boxes_is_drawn_from_the_thai_face() {
+     }
+     let reach = pdfcraft_fonts::shaped_text::thai_reach;
+     let (lo, hi) = (reach("ฎู").unwrap()[0], reach("น้ำ").unwrap()[1]);
+-    for (shape, size) in shapes.into_iter().zip([24.0, 30.0]) {
++    for (case, (shape, size)) in shapes.into_iter().zip([24.0, 30.0]).enumerate() {
+         let t = add_annotation(&mut doc, &item(shape), &meta("t")).unwrap();
+         let doc = reopen(&doc);
+         let d = &list(&doc, 0)[t];
+@@ -5515,6 +5520,18 @@ fn thai_in_fill_sign_text_and_text_boxes_is_drawn_from_the_thai_face() {
+         let procs = font.get(b"CharProcs").and_then(|p| p.as_dict()).unwrap();
+         assert!(procs.iter().all(|(_, g)| matches!(g, Object::Ref(_))), "glyph programs are stream objects");
+         // Every line's ink lies inside the box: the appearance's BBox and its clip.
++        let bytes = pdfcraft_cos::write_full(&doc, &SaveOptions::default()).unwrap();
++        let mut renderer = pdfcraft_render::PageRenderer::new(Arc::new(bytes.clone()), pdfcraft_render::RenderConfig::default());
++        let raster = renderer.render(pdfcraft_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
++        assert!(raster.error.is_none() && raster.warnings.is_empty(), "{:?} {:?}", raster.error, raster.warnings);
++        assert!(raster.rgba.chunks_exact(4).any(|pixel| pixel[0] < 100 && pixel[1] < 100 && pixel[2] < 100), "the annotation renders ink");
++        if let Some(dir) = std::env::var_os("PDFCRAFT_TEST_ARTIFACT_DIR") {
++            let dir = std::path::PathBuf::from(dir);
++            std::fs::create_dir_all(&dir).unwrap();
++            std::fs::write(dir.join(format!("free-text-{case}.pdf")), bytes).unwrap();
++            std::fs::write(dir.join(format!("free-text-{case}.rgba")), raster.rgba.as_ref()).unwrap();
++            std::fs::write(dir.join(format!("free-text-{case}.dimensions")), format!("{} {}", raster.width, raster.height)).unwrap();
++        }
+         let (r, ys) = (rect(d), baselines(&content));
+         let (top, bottom) = (ys.iter().copied().fold(f64::MIN, f64::max), ys.iter().copied().fold(f64::MAX, f64::min));
+         assert!(top + hi * size <= r[3] + 1e-3 && bottom + lo * size >= r[1] - 1e-3, "{ys:?} at {size} in {r:?}");
+diff --git a/crates/fonts/Cargo.toml b/crates/fonts/Cargo.toml
+index de6ccf368927343766fdde5a6f852cc7f1a78631..a269d0d9b5e50859f2ff9d2f36437aa1736d9395 100644
+--- a/crates/fonts/Cargo.toml
++++ b/crates/fonts/Cargo.toml
+@@ -22,3 +22,6 @@ unicode-bidi = "0.3"
+ [build-dependencies]
+ # `build.rs` reads each craft-fonts manifest with its parser, so the table carries the face index and role.
+ craft-fonts-build = { workspace = true }
++# The opt-in Thai build contract validates the actual face, not just its manifest label.
++# Already used by this crate at runtime; no new dependency version.
++skrifa = "0.44"
+diff --git a/crates/fonts/build.rs b/crates/fonts/build.rs
+index 2d771f7ef7a653abd8042aba9b0661b4f3fba45f..579853b0f01c23250a7ea9ebf57c287e5b6c2da6 100644
+--- a/crates/fonts/build.rs
++++ b/crates/fonts/build.rs
+@@ -17,16 +17,23 @@ mod cjk_scripts;
+ fn main() {
+     println!("cargo::rerun-if-env-changed=CRAFT_FONTS_DIR");
+     println!("cargo::rerun-if-env-changed=CRAFT_FONTS_REQUIRED");
++    println!("cargo::rerun-if-env-changed=CRAFT_THAI_REQUIRED");
+     let mut src = String::from("pub static CRAFT_FONTS: &[EmbeddedFace] = &[\n");
+     let required = std::env::var_os("CRAFT_FONTS_REQUIRED").is_some();
++    let thai_required = std::env::var_os("CRAFT_THAI_REQUIRED").is_some();
+     if let Some(dir) = std::env::var_os("CRAFT_FONTS_DIR").map(PathBuf::from) {
++        if thai_required && let Err(error) = require_thai_face(&dir) {
++            println!("cargo::error=CRAFT_THAI_REQUIRED: {error}");
++        }
+         match craft_fonts(&dir, required) {
+             Ok(entries) => src.push_str(&entries),
+-            Err(e) if required => println!("cargo::error=CRAFT_FONTS_DIR={}: {e}", dir.display()),
++            Err(e) if required || thai_required => println!("cargo::error=CRAFT_FONTS_DIR={}: {e}", dir.display()),
+             Err(e) => println!("cargo::warning=building without craft-fonts: CRAFT_FONTS_DIR={}: {e}", dir.display()),
+         }
+-    } else if required {
+-        println!("cargo::error=CRAFT_FONTS_REQUIRED is set but CRAFT_FONTS_DIR is missing");
++    } else if required || thai_required {
++        println!(
++            "cargo::error=required font input is missing; set CRAFT_FONTS_DIR (CRAFT_THAI_REQUIRED checks Thai only; CRAFT_FONTS_REQUIRED also checks native Hans input)"
++        );
+     }
+     src.push_str("];\n");
+     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap_or_default()).join("craft_fonts.rs");
+@@ -35,6 +42,25 @@ fn main() {
+     }
+ }
+ 
++/// A Thai-enabled build must contain a real Thai face. This requirement is independent
++/// of the broader CRAFT_FONTS_REQUIRED native-Hans packaging contract.
++fn require_thai_face(dir: &std::path::Path) -> Result<(), String> {
++    use skrifa::MetadataProvider as _;
++    let manifest = dir.join("fonts/manifest.txt");
++    let text =
++        std::fs::read_to_string(&manifest).map_err(|e| format!("{}: {e}; set CRAFT_FONTS_DIR to a craft-fonts checkout", manifest.display()))?;
++    let entries = craft_fonts_build::parse_manifest(&text).map_err(|e| e.to_string())?;
++    for entry in entries.iter().filter(|e| e.scripts.iter().any(|script| script == "Thai")) {
++        let path = dir.join(&entry.file);
++        let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
++        let face = skrifa::FontRef::from_index(&bytes, entry.index).map_err(|e| format!("{}: invalid Thai font: {e}", path.display()))?;
++        if ['ก', 'น', '้', 'ำ'].into_iter().all(|ch| face.charmap().map(ch).is_some_and(|glyph| glyph.to_u32() != 0)) {
++            return Ok(());
++        }
++    }
++    Err("the input manifest contains no usable Thai face; add a licensed Thai font to craft-fonts before building a Thai-enabled app".into())
++}
++
+ /// The main manifest, plus the native-only Simplified Chinese manifest. The latter is optional
+ /// for ordinary builds and required when `CRAFT_FONTS_REQUIRED` is set, so a required build can
+ /// never pass the Chinese UI tests only by skipping them.
+@@ -128,6 +154,24 @@ fn manifest(dir: &std::path::Path, manifest: &std::path::Path, wasm: bool, stric
+ mod manifest_tests {
+     use super::*;
+ 
++    #[test]
++    fn thai_requirement_rejects_missing_mislabeled_and_invalid_inputs() {
++        let root = std::env::temp_dir().join(format!("pdfcraft-required-thai-{}", std::process::id()));
++        std::fs::create_dir_all(root.join("fonts")).unwrap();
++        assert!(require_thai_face(&root).is_err(), "missing manifest");
++        let line = |script| format!("Fixture | Regular | face.ttf | {script} | OFL-1.1 | OFL.txt | 00 | fixture\n");
++        std::fs::write(root.join("fonts/manifest.txt"), line("Latn")).unwrap();
++        assert!(require_thai_face(&root).unwrap_err().contains("no usable Thai face"));
++        std::fs::write(root.join("fonts/manifest.txt"), line("Thai")).unwrap();
++        assert!(require_thai_face(&root).is_err(), "missing asset");
++        std::fs::write(root.join("face.ttf"), b"not a font").unwrap();
++        assert!(require_thai_face(&root).unwrap_err().contains("invalid Thai font"));
++        std::fs::remove_file(root.join("face.ttf")).unwrap();
++        std::fs::remove_file(root.join("fonts/manifest.txt")).unwrap();
++        std::fs::remove_dir(root.join("fonts")).unwrap();
++        std::fs::remove_dir(root).unwrap();
++    }
++
+     /// Regression test: a required native-font manifest must declare at least one Hans face, while optional
+     /// input accepts another script and a missing asset still fails.
+     #[test]
+diff --git a/crates/fonts/src/craft.rs b/crates/fonts/src/craft.rs
+index e12594607fa2e38f080e8b7188a4a12c34209637..524f8a877d02bf1f00464d315fd064c077f3e166 100644
+--- a/crates/fonts/src/craft.rs
++++ b/crates/fonts/src/craft.rs
+@@ -127,14 +127,17 @@ fn set_discovered_thai_fonts(list: Vec<ThaiFontEntry>) {
+ pub fn font_directories() -> Vec<std::path::PathBuf> {
+     let mut dirs = Vec::new();
+ 
+-    // 1. Explicit environment variable overrides
+-    if let Some(env_dir) =
+-        std::env::var_os("PDFCRAFT_FONTS_DIR").or_else(|| std::env::var_os("PDFCRAFT_THAI_FONTS_DIR")).or_else(|| std::env::var_os("CRAFT_FONTS_DIR"))
+-    {
++    // Only runtime overrides constrain discovery. Cargo supplies CRAFT_FONTS_DIR as an
++    // optional build hint, even when its default checkout does not exist.
++    if let Some(env_dir) = std::env::var_os("PDFCRAFT_FONTS_DIR").or_else(|| std::env::var_os("PDFCRAFT_THAI_FONTS_DIR")) {
+         // An explicit directory is authoritative: do not also scan unrelated host fonts.
+         return vec![std::path::PathBuf::from(env_dir)];
+     }
+ 
++    if let Some(build_hint) = std::env::var_os("CRAFT_FONTS_DIR") {
++        dirs.push(std::path::PathBuf::from(build_hint));
++    }
++
+     // 2. Executable-relative paths (next to executable, or in ancestor directories for target/debug builds)
+     if let Ok(exe) = std::env::current_exe()
+         && let Some(parent) = exe.parent()
+@@ -535,7 +538,7 @@ fn auto_init_thai_font() -> Option<&'static CraftFont> {
+     }
+ 
+     // An explicit search directory must also constrain the fallback.
+-    if ["PDFCRAFT_FONTS_DIR", "PDFCRAFT_THAI_FONTS_DIR", "CRAFT_FONTS_DIR"].iter().any(|key| std::env::var_os(key).is_some()) {
++    if ["PDFCRAFT_FONTS_DIR", "PDFCRAFT_THAI_FONTS_DIR"].iter().any(|key| std::env::var_os(key).is_some()) {
+         return None;
+     }
+     // 3. Fallback to host system font
+@@ -840,6 +843,33 @@ pub(crate) static THAI_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new((
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn build_font_hint_does_not_hide_default_runtime_directories() {
++        let mode = std::env::var("PDFCRAFT_DISCOVERY_TEST_CHILD").ok();
++        if let Some(mode) = mode {
++            let missing = std::path::PathBuf::from("missing-build-checkout-for-discovery-test");
++            if mode == "runtime-override" {
++                assert_eq!(font_directories(), vec![missing]);
++            } else {
++                let built_in = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts").canonicalize().unwrap();
++                assert!(font_directories().contains(&built_in), "a stale Cargo build hint must not hide runtime font directories");
++            }
++            return;
++        }
++        for mode in ["build-hint", "runtime-override"] {
++            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
++            child.args(["--exact", "craft::tests::build_font_hint_does_not_hide_default_runtime_directories", "--nocapture"]);
++            for key in ["PDFCRAFT_FONTS_DIR", "PDFCRAFT_THAI_FONTS_DIR"] {
++                child.env_remove(key);
++            }
++            child.env("CRAFT_FONTS_DIR", "missing-build-checkout-for-discovery-test").env("PDFCRAFT_DISCOVERY_TEST_CHILD", mode);
++            if mode == "runtime-override" {
++                child.env("PDFCRAFT_FONTS_DIR", "missing-build-checkout-for-discovery-test");
++            }
++            assert!(child.status().unwrap().success(), "{mode}");
++        }
++    }
++
+     #[test]
+     fn cjk_fallback_order_follows_the_ui_language() {
+         // Synthetic faces: order_cjk must not depend on the real build input.
+diff --git a/crates/fonts/src/shaped_text.rs b/crates/fonts/src/shaped_text.rs
+index 7c96b8f7c3bd00ba1f2066c794da3fda093c23d0..14c236828eb7c6fe9ea182d86345e9345a2c9133 100644
+--- a/crates/fonts/src/shaped_text.rs
++++ b/crates/fonts/src/shaped_text.rs
+@@ -29,9 +29,11 @@ pub fn joins_previous(c: char) -> bool {
+ /// Why Thai text can't be drawn, for a message an agent or user can act on.
+ pub fn thai_message(e: GlyphError, text: &str) -> String {
+     match e {
+-        GlyphError::NoFont => "Thai text needs a Thai font, and this build has none; rebuild with CRAFT_FONTS_DIR pointing to a craft-fonts \
+-                               checkout with a Thai face"
+-            .into(),
++        GlyphError::NoFont => {
++            "Thai text needs a Thai font, and this build has none available; start this app with PDFCRAFT_THAI_FONT pointing to a licensed \
++                               Thai font file, or rebuild with CRAFT_FONTS_DIR pointing to a craft-fonts checkout with a Thai face"
++                .into()
++        }
+         GlyphError::Missing => format!("the Thai font can't show \"{text}\""),
+         GlyphError::TooComplex => "the Thai glyphs are too complex; use shorter text".into(),
+     }
+diff --git a/docs/thai-textbox-repair.md b/docs/thai-textbox-repair.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..c705502cd1349dc1e47e73d0b7e5a79a99697708
+--- /dev/null
++++ b/docs/thai-textbox-repair.md
+@@ -0,0 +1,105 @@
++# Thai text-box integration regression
++
++## Cause and corrected default behavior
++
++The working fork's default branch and `feat/thai-font-support` both resolved to
++`7197aa49e0147836744433d1f7d55e2ce000bb3e` when checked. It appends the optional
++`CRAFT_FONTS_DIR` build hint to runtime font candidates and continues searching
++app-relative and installed fonts. The previous integration changed this to an
++early return, and also suppressed the final host-font fallback whenever that
++build hint existed. This was an integration regression, not evidence that the
++user omitted font setup.
++
++Cargo sets the hint through `.cargo/config.toml`, including when `../craft-fonts`
++does not exist. Thus identical ordinary commands could work in the fork and
++fail in the integration. The fix restores build-hint fallback. Explicit runtime
++`PDFCRAFT_FONTS_DIR` / `PDFCRAFT_THAI_FONTS_DIR` overrides remain authoritative;
++the compile-time hint alone no longer restricts runtime discovery.
++
++`cargo xtask models` is unchanged and downloads only OCR models. It does not
++fetch or install Thai fonts. No OCR model download was needed to diagnose this.
++
++## User recipe (unchanged font environment)
++
++On a clean checkout of this integration branch:
++
++```sh
++git switch integrate/v0.23.2-full-thai-branch
++git pull --ff-only origin integrate/v0.23.2-full-thai-branch
++cargo xtask models
++cargo run --release --locked -p pdfcraft
++```
++
++No extra font environment is needed to repair this regression on a machine
++where the original fork's automatic font discovery works. Already verified OCR
++models can be reused. An older compiled/installed app does not acquire source
++fixes until rebuilt; this work does not overwrite or launch an installed app.
++
++If a machine genuinely has no usable Thai face, native discovery cannot invent
++one. A source build can embed openly licensed faces from the existing
++craft-fonts build input. For distributors who promise embedded Thai support,
++the optional `CRAFT_THAI_REQUIRED=1` contract now rejects missing, mislabeled,
++missing-file or invalid Thai input at the actual fonts build script. It checks
++real font bytes and representative Thai glyphs; it does not require Hans.
++
++POSIX (set FONT_INPUT to the absolute craft-fonts checkout path):
++
++```sh
++CRAFT_FONTS_DIR="$FONT_INPUT" CRAFT_THAI_REQUIRED=1 cargo build --release --locked -p pdfcraft
++```
++
++PowerShell:
++
++```powershell
++$env:CRAFT_FONTS_DIR = (Resolve-Path $FontInput).Path
++$env:CRAFT_THAI_REQUIRED = '1'
++cargo build --release --locked -p pdfcraft
++```
++
++Keep the craft-fonts notices when packaging. Do not substitute
++`CRAFT_FONTS_REQUIRED=1` for this Thai-only contract with a partial input: the
++existing broader native contract additionally requires the Hans manifest and
++remains unchanged. The new flag is not required for the user's ordinary recipe.
++An explicit licensed font can also be loaded through the existing
++`PDFCRAFT_THAI_FONT` runtime option; the error now mentions that route rather
++than implying that rebuilding is the only recovery. That is an alternative,
++not a workaround required by this regression fix.
++
++## Acceptance boundary
++
++The actual `annot::add_annotation(Shape::TextBox)` path was exercised using the
++same small public-API startup probe, ordinary Cargo defaults and no supplied
++font environment, in three shared-object worktrees on the test host:
++
++- Working source `7197aa49...`: zero embedded faces; discovered a host Thai face;
++  Thai text-box creation succeeds.
++- Broken integration `dd86305c...`: zero embedded faces; no discovered face;
++  reproduces the exact reported `Undrawable` / CRAFT_FONTS_DIR error.
++- Corrected integration: zero embedded faces; discovers a host Thai face;
++  Thai text-box creation succeeds.
++
++The same source/fault/fix matrix was independently checked on the exact
++`font_directories` function with identical licensed app-relative font input and
++an absent build-hint directory. This is not a claim that three complete desktop
++applications were rebuilt or launched.
++
++The existing FreeText/Fill & Sign annotation regression now has an opt-in
++fixture expectation (`PDFCRAFT_TEST_THAI_EXPECT=present|absent`), preventing
++positive qualification from passing through its no-font branch. With actual
++Noto Sans Thai input it checks appearance Type3 glyph programs, ToUnicode,
++stacked-mark/descender bounds, saved/reopened contents and warning-free raster
++output. The saved text-box raster was visually inspected. Missing and invalid
++font cases must qualify the absent branch and refuse additions/edits without
++partial document mutation. A focused Greek/Cyrillic Add Text save/reopen case
++is retained as a proportional shared-font nonregression check; this does not
++claim new Greek/Cyrillic FreeText functionality.
++
++A real user's running GUI/binary, physical printing, all operating systems,
++full application/release packaging and the full workspace suite are not
++certified by these scoped checks. No private PDF or installed app was opened,
++no system fonts were installed, and no CI workflow was requested.
++
++Local logs and generated PDF/PNG proof stay under `.git/textbox-repair/`.
++The source patch series and its current repair receipt are under
++`patches/thai-font-support/`; apply the entire series, not just its original
++first patch. Original source history and the full 16-commit merge are retained.

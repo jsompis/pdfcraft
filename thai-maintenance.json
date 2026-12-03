@@ -1,0 +1,12 @@
+{
+  "base_tag": "v0.23.2",
+  "base": "1955e5635f37405e001a086eb00f06762d3296a7",
+  "original_patch_base": "1955e5635f37405e001a086eb00f06762d3296a7",
+  "source": "7197aa49e0147836744433d1f7d55e2ce000bb3e",
+  "fix": "88867975f3ed1215aad5324580c6fac60a0ab546",
+  "feature_tree": "ea7d5f7255c33c4a749dc63f42c8f89f22af9067",
+  "patches": {
+    "0001-thai-font-support-v0.23.2.patch": "17198d726ce517e2df0c72302a59048ba2416c56ff6f655e90267864527c93fb",
+    "0002-restore-default-thai-textbox-discovery.patch": "6e3b6fda72c67f1b8449d9449de2183da2f196bd92adbe0912981e1182336ffe"
+  }
+}

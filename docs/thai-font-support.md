@@ -31,8 +31,10 @@ wire only the Thai UI module, preserve the existing Thai reach assertion,
 include active fonts in the UI list even with craft-fonts embedded, validate
 static registrations instead of accepting fake bytes, and preserve the actual
 Thai collection face index in loaded assets and previews.
-Explicit PDFCRAFT_FONTS_DIR, PDFCRAFT_THAI_FONTS_DIR or CRAFT_FONTS_DIR constrains
-runtime discovery to that directory, avoiding unrelated host font scans.
+Explicit PDFCRAFT_FONTS_DIR or PDFCRAFT_THAI_FONTS_DIR constrains runtime
+discovery to that directory. CRAFT_FONTS_DIR is only an optional build hint;
+it does not suppress ordinary app/system discovery. The supplemental default
+TextBox fix and its evidence are documented in docs/thai-textbox-repair.md.
 
 The selection remains process-global (as in the source branch), not a
 per-document font preference; concurrent switching during rendering needs
@@ -42,15 +44,15 @@ Changing the active face does not rewrite existing PDF resources.
 
 ## Validation boundary
 
-Rustfmt parses and formats the changed modules, and the exported patch must
-reapply on a fresh v0.23.2 worktree with an identical feature tree.
-These checks do not establish compilation, rendering or UI accessibility.
-The initial Cargo test launch was refused by host policy because CARGO_HOME
-is forbidden in execution environment overrides. The required workspace-only
-write boundary prevents silently using Cargo's default external cache instead.
-No compiler, glyph rendering, embedding/save/reopen or GUI test pass is claimed.
+Both ordered patches reapplied on exact v0.23.2 with the same complete feature
+tree. The normal Cargo cache was later explicitly authorized; the initial policy
+refusal was not bypassed. Real Thai FreeText appearance/save/reopen/render,
+default discovery and Greek/Cyrillic regression evidence is recorded in
+patches/thai-font-support/textbox-repair.json and docs/thai-maintenance.md.
+The earlier packaging checks alone did not establish default text-box usability.
+No interactive GUI/accessibility or full release packaging pass is claimed.
 
-Required follow-up in an authorized build environment:
+Additional checks for a broader qualification, not all run by this maintenance gate:
 
 ```
 cargo fmt --check

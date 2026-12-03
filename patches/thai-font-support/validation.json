@@ -1,0 +1,80 @@
+{
+  "status": "scoped_FreeText_regression_repaired",
+  "base": "1955e5635f37405e001a086eb00f06762d3296a7",
+  "source": "7197aa49e0147836744433d1f7d55e2ce000bb3e",
+  "source_unique_commits": 16,
+  "merge_commit": "ab7c54088053df7383fc33b392123fe7d38507cf",
+  "merge_parents": [
+    "1955e5635f37405e001a086eb00f06762d3296a7",
+    "7197aa49e0147836744433d1f7d55e2ce000bb3e"
+  ],
+  "feature_commit": "7b6b5b4cf538754ecf15f2bd5004b37f0736df65",
+  "feature_tree": "ea7d5f7255c33c4a749dc63f42c8f89f22af9067",
+  "reapplied_commit": "b59ed560d3cbc1684ffea5a5367afed7c82e9741",
+  "reapplied_tree": "ea7d5f7255c33c4a749dc63f42c8f89f22af9067",
+  "feature_changed_paths": [
+    "crates/edit/src/added/layout.rs",
+    "crates/fonts/src/craft.rs",
+    "crates/fonts/src/lib.rs",
+    "crates/fonts/src/shaped_text.rs",
+    "crates/fonts/src/shaping.rs",
+    "crates/ui-egui/src/dialogs/comment_props.rs",
+    "crates/ui-egui/src/dialogs/marks_ui.rs",
+    "crates/ui-egui/src/font_combo.rs",
+    "crates/ui-egui/src/hotbar.rs",
+    "crates/ui-egui/src/lib.rs",
+    "crates/ui-egui/src/tools/prepare/draft.rs",
+    "crates/ui-egui/src/tools/prepare/properties.rs",
+    "docs/thai-font-support.md"
+  ],
+  "completed": [
+    "rustfmt changed modules: exit 0",
+    "git diff --check: exit 0",
+    "git apply --check on fresh exact-base worktree: exit 0",
+    "git am --3way on fresh exact-base worktree: exit 0",
+    "identical reapplied feature tree; clean validation worktree",
+    "full source/base ancestry; 16 source-only commits",
+    "release Cargo dependencies and existing edit regression tests unchanged",
+    "Full integration fonts/edit/UI compilation and scoped local functional checks",
+    "independently applied Thai patch: 22 passing scoped cases",
+    "generated PDF Type3 embedding, Unicode save/reopen, warning-free render and visual inspection"
+  ],
+  "functional_tests": {
+    "status": "scoped_pass",
+    "latest_counts": {
+      "full_integration": {
+        "passed": 161,
+        "failed": 0,
+        "blocked": 0,
+        "breakdown": "158 fonts + Thai save/reopen + Greek/Cyrillic save/reopen + print-session unit test"
+      },
+      "independent_thai_patch": {
+        "passed": 22,
+        "failed": 0,
+        "blocked": 0
+      },
+      "additional_artifact_scenario": {
+        "passed": 1,
+        "failed": 0,
+        "checks": "runtime font selection, invalid font refusal, Type3/ToUnicode resource inspection, full save/reopen/extraction, warning-free raster and visual inspection"
+      }
+    },
+    "details": "local-validation.json",
+    "initial_CARGO_HOME_refusal": "resolved by explicit operator authorization for default Cargo cache; no execution-policy bypass"
+  },
+  "unverified": [
+    "interactive font switching and accessibility untested",
+    "physical printing and full print integration suite untested",
+    "clippy and full workspace suite not run",
+    "future release tags not certified",
+    "Actions-disabled setting operator-confirmed, not independently API-verified"
+  ],
+  "initial_feature_tree": "f007d56753f92161ce21c58e479f2359eb64429c",
+  "initial_reapplied_commit": "846482217dc369d38968c2611da045137d6fc910",
+  "current_textbox_repair": "textbox-repair.json",
+  "series": [
+    "0001-thai-font-support-v0.23.2.patch",
+    "0002-restore-default-thai-textbox-discovery.patch"
+  ],
+  "source_fix_commit": "88867975f3ed1215aad5324580c6fac60a0ab546"
+}

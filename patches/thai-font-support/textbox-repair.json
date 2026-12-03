@@ -1,0 +1,326 @@
+{
+  "source_default_and_feature_ref": "7197aa49e0147836744433d1f7d55e2ce000bb3e",
+  "broken_integration": "dd86305c52b48bb208eb9ec9a6dc6bdc713e1fab",
+  "source_fix_commit": "88867975f3ed1215aad5324580c6fac60a0ab546",
+  "cause": "integration changed optional CRAFT_FONTS_DIR hint into exclusive runtime directory and disabled fallback; default Cargo config supplies that hint even without the checkout",
+  "user_recipe_unchanged": [
+    "cargo xtask models",
+    "cargo run --release --locked -p pdfcraft"
+  ],
+  "models_contract": "OCR model fetch only; unchanged source, no font download; not rerun for this diagnosis",
+  "host_system": "Darwin",
+  "default_FreeText_probe": [
+    {
+      "label": "source",
+      "exit": 0,
+      "log": "<checkout>/.git/textbox-repair/default-source.log",
+      "result_lines": [
+        "embedded_faces=0; cargo_build_hint=Some(\"<checkout>/.git/textbox-repair/source-baseline/../craft-fonts\")",
+        "runtime_thai_face=Some(\"Arial Unicode MS\")",
+        "PASS default startup font resolution -> actual Add text box annotation"
+      ]
+    },
+    {
+      "label": "broken",
+      "exit": 1,
+      "log": "<checkout>/.git/textbox-repair/default-broken.log",
+      "result_lines": [
+        "embedded_faces=0; cargo_build_hint=Some(\"<checkout>/.git/textbox-repair/broken-baseline/../craft-fonts\")",
+        "runtime_thai_face=None",
+        "Error: Undrawable(\"Thai text needs a Thai font, and this build has none; rebuild with CRAFT_FONTS_DIR pointing to a craft-fonts checkout with a Thai face\")"
+      ]
+    },
+    {
+      "label": "fixed",
+      "exit": 0,
+      "log": "<checkout>/.git/textbox-repair/default-fixed.log",
+      "result_lines": [
+        "embedded_faces=0; cargo_build_hint=Some(\"<checkout>/../craft-fonts\")",
+        "runtime_thai_face=Some(\".ThonburiUI\")",
+        "PASS default startup font resolution -> actual Add text box annotation"
+      ]
+    }
+  ],
+  "probe_boundary": "same focused public add_annotation(Shape::TextBox) example through ordinary Cargo defaults without supplied font environment; not three full desktop builds or GUI launches",
+  "exact_function_matrix": [
+    {
+      "label": "working-source",
+      "ref": "7197aa49e0147836744433d1f7d55e2ce000bb3e",
+      "exit": 0,
+      "stdout": "runtime assets/fonts remains discoverable\n",
+      "stderr": ""
+    },
+    {
+      "label": "broken-integration",
+      "ref": "dd86305c52b48bb208eb9ec9a6dc6bdc713e1fab",
+      "exit": 101,
+      "stdout": "",
+      "stderr": "\nthread 'main' (2528862) panicked at <checkout>/.git/textbox-repair/broken-integration.rs:80:103:\nbuild hint hid app runtime fonts: [\"<checkout>/.git/textbox-repair/missing-build-checkout\"]\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n"
+    },
+    {
+      "label": "candidate-fix",
+      "ref": null,
+      "exit": 0,
+      "stdout": "runtime assets/fonts remains discoverable\n",
+      "stderr": ""
+    }
+  ],
+  "qualified_checks": [
+    {
+      "log": ".git/textbox-repair/annot-positive-fixed.log",
+      "sha256": "2f10709537aeef90a8ced9dec248219040869ff0a775869b4a840f85cc6312f2",
+      "rust_tests_passed": 1,
+      "rust_tests_failed": 0,
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "--profile",
+        "low-disk",
+        "--target-dir",
+        ".git/textbox-repair/target",
+        "-p",
+        "pdfcraft-annot",
+        "--lib",
+        "tests::thai_in_fill_sign_text_and_text_boxes_is_drawn_from_the_thai_face",
+        "--",
+        "--exact",
+        "--nocapture"
+      ]
+    },
+    {
+      "log": ".git/textbox-repair/discovery-test.log",
+      "sha256": "0e3fc8389f6ad3f3a91bd03d1a9005e560d19850d5cc2835bb07ed70378cd43a",
+      "rust_tests_passed": 1,
+      "rust_tests_failed": 0,
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "--profile",
+        "low-disk",
+        "--target-dir",
+        ".git/textbox-repair/target",
+        "-p",
+        "pdfcraft-fonts",
+        "--lib",
+        "craft::tests::build_font_hint_does_not_hide_default_runtime_directories",
+        "--",
+        "--exact",
+        "--nocapture"
+      ]
+    },
+    {
+      "log": ".git/textbox-repair/build-input-tests.log",
+      "sha256": "786adf57c21b431c8e9fba576a9a65d3192a1eab390b392c0c5ed31b8ccf97e1",
+      "rust_tests_passed": 4,
+      "rust_tests_failed": 0,
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "--profile",
+        "low-disk",
+        "--target-dir",
+        ".git/textbox-repair/target",
+        "-p",
+        "pdfcraft-fonts",
+        "--test",
+        "build_input",
+        "--",
+        "--nocapture"
+      ]
+    },
+    {
+      "log": ".git/textbox-repair/annot-missing-font.log",
+      "sha256": "203c70896fc6d6a68d2abc3563a968fa692802b5e375933bcf732c5d5c09f32c",
+      "rust_tests_passed": 1,
+      "rust_tests_failed": 0,
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "pdfcraft-annot",
+        "--lib",
+        "tests::thai_in_fill_sign_text_and_text_boxes_is_drawn_from_the_thai_face",
+        "--locked",
+        "--profile",
+        "low-disk",
+        "--target-dir",
+        "<checkout>/.git/textbox-repair/target",
+        "--",
+        "--exact",
+        "--nocapture"
+      ]
+    },
+    {
+      "log": ".git/textbox-repair/annot-invalid-font.log",
+      "sha256": "f4723fc9de0d9fe40f73b8ec105189e8278163f6d72c62c6f3ff8f5b6c848b50",
+      "rust_tests_passed": 1,
+      "rust_tests_failed": 0,
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "pdfcraft-annot",
+        "--lib",
+        "tests::thai_in_fill_sign_text_and_text_boxes_is_drawn_from_the_thai_face",
+        "--locked",
+        "--profile",
+        "low-disk",
+        "--target-dir",
+        "<checkout>/.git/textbox-repair/target",
+        "--",
+        "--exact",
+        "--nocapture"
+      ]
+    },
+    {
+      "log": ".git/textbox-repair/greek-cyrillic-nonregression.log",
+      "sha256": "d24b469e2ca3fe34833a25778f2756fd9269388572db712f3ded3142eb6dc252",
+      "rust_tests_passed": 1,
+      "rust_tests_failed": 0,
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "pdfcraft-edit",
+        "--lib",
+        "tests::added_greek_and_cyrillic_use_vector_fallback_and_survive_reopen",
+        "--locked",
+        "--profile",
+        "low-disk",
+        "--target-dir",
+        "<checkout>/.git/textbox-repair/target",
+        "--",
+        "--exact",
+        "--nocapture"
+      ]
+    },
+    {
+      "log": ".git/textbox-repair/patch-annot-positive.log",
+      "sha256": "267b14bad428f0c7bb81fef981a8e389d6d6c09736a363b00f37d3b473a7470d",
+      "rust_tests_passed": 1,
+      "rust_tests_failed": 0,
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "--profile",
+        "low-disk",
+        "--target-dir",
+        "<checkout>/.git/textbox-repair/target",
+        "-p",
+        "pdfcraft-annot",
+        "--lib",
+        "tests::thai_in_fill_sign_text_and_text_boxes_is_drawn_from_the_thai_face",
+        "--",
+        "--exact",
+        "--nocapture"
+      ]
+    }
+  ],
+  "latest_full_integration_rust_tests": {
+    "passed": 9,
+    "failed": 0
+  },
+  "fresh_patch_rust_tests": {
+    "passed": 1,
+    "failed": 0
+  },
+  "actual_Thai_build_gate_cases": [
+    {
+      "name": "thai-build-required-valid",
+      "exit": 0,
+      "expected_exit": 0,
+      "passed": true,
+      "log": "thai-build-required-valid.log"
+    },
+    {
+      "name": "thai-build-required-missing",
+      "exit": 101,
+      "expected_exit": 101,
+      "passed": true,
+      "log": "thai-build-required-missing.log"
+    },
+    {
+      "name": "thai-build-required-invalid",
+      "exit": 101,
+      "expected_exit": 101,
+      "passed": true,
+      "log": "thai-build-required-invalid.log"
+    }
+  ],
+  "patch_series": [
+    "0001-thai-font-support-v0.23.2.patch",
+    "0002-restore-default-thai-textbox-discovery.patch"
+  ],
+  "fresh_base": "1955e5635f37405e001a086eb00f06762d3296a7",
+  "reapplied_commit": "b59ed560d3cbc1684ffea5a5367afed7c82e9741",
+  "reapplied_tree": "ea7d5f7255c33c4a749dc63f42c8f89f22af9067",
+  "patch_changed_paths": [
+    "Cargo.lock",
+    "README.md",
+    "crates/annot/Cargo.toml",
+    "crates/annot/src/tests.rs",
+    "crates/edit/src/added/layout.rs",
+    "crates/fonts/Cargo.toml",
+    "crates/fonts/build.rs",
+    "crates/fonts/src/craft.rs",
+    "crates/fonts/src/lib.rs",
+    "crates/fonts/src/shaped_text.rs",
+    "crates/fonts/src/shaping.rs",
+    "crates/ui-egui/src/dialogs/comment_props.rs",
+    "crates/ui-egui/src/dialogs/marks_ui.rs",
+    "crates/ui-egui/src/font_combo.rs",
+    "crates/ui-egui/src/hotbar.rs",
+    "crates/ui-egui/src/lib.rs",
+    "crates/ui-egui/src/tools/prepare/draft.rs",
+    "crates/ui-egui/src/tools/prepare/properties.rs",
+    "docs/thai-font-support.md",
+    "docs/thai-textbox-repair.md"
+  ],
+  "fix_paths_identical_between_full_and_Thai_only": [
+    "Cargo.lock",
+    "README.md",
+    "crates/annot/Cargo.toml",
+    "crates/annot/src/tests.rs",
+    "crates/fonts/Cargo.toml",
+    "crates/fonts/build.rs",
+    "crates/fonts/src/craft.rs",
+    "crates/fonts/src/shaped_text.rs",
+    "docs/thai-textbox-repair.md"
+  ],
+  "positive_input": "unchanged OFL-1.1 Noto Sans Thai from craft-fonts@16bbfc3d451fad51971ca3f2a28c1e69e279b67c, SHA256 5a1c559bb539583c8a1fd99d1c5b9491e5e14478c9cd2bd0970d5c3096cc9ef8",
+  "render_artifacts": {
+    "free-text-0.png": {
+      "bytes": 7190,
+      "sha256": "e67efd7dc3eae29473e13ce65c0dcd75bcf3be161c6096057ef433c531e19530",
+      "local_path": ".git/textbox-repair/annot-artifacts/free-text-0.png"
+    },
+    "free-text-1.png": {
+      "bytes": 11383,
+      "sha256": "43a1f1bfc9dea1f2b610d358b8b0e8d5332b8959298ad9b99f1b5c8a7a8c0085",
+      "local_path": ".git/textbox-repair/annot-artifacts/free-text-1.png"
+    },
+    "free-text-1.pdf": {
+      "bytes": 25832,
+      "sha256": "a50612011cde0d2b62a0613af9e36f3578373c694d04519795a1897238e028d3",
+      "local_path": ".git/textbox-repair/annot-artifacts/free-text-1.pdf"
+    },
+    "free-text-0.pdf": {
+      "bytes": 13491,
+      "sha256": "8aae3249a394662270a030aaa947ba992856a915fdf822be2504cee928886276",
+      "local_path": ".git/textbox-repair/annot-artifacts/free-text-0.pdf"
+    }
+  },
+  "visual_inspection": "saved FreeText raster shows stacked Thai marks/descenders; two annotation types render without warnings",
+  "retained_failed_attempt": "annot-positive.log: initial new build-script ParseError conversion compile error, corrected with map_err; no test pass attributed to that failed attempt",
+  "remaining_limits": [
+    "actual user GUI and running binary not exercised",
+    "no installed app overwrite or font install",
+    "no full desktop release build, full suite, physical print or cross-OS certification",
+    "source host fallback and fixed host fallback may select different installed families; no host font asset was copied or published",
+    "no OCR model download, CI dispatch or upstream write"
+  ]
+}
