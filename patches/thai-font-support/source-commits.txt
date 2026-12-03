@@ -1,0 +1,16 @@
+c9e78f093dbeae13a0728cdbc95e8b8c789202ec feat(fonts): restore runtime Thai font auto-discovery and auto-initialization
+8d3c909a2eac0b2b6f0fcefdd35524a821a4286f Add system and Thai font combobox to Fill & Sign, Form properties, Watermark, and Header/Footer
+8332eca675c2322df7763435ea1001d1b39e338b fix(fonts): scale Arabic numerals with Thai text and fix font selection target for Fill & Sign and Forms
+2144af4c47761b066e7dff46f65c5e2e132bf5bf feat: add build and release agent rules
+812b7abaeed51cdf30fcbedc6e8e8173dea73406 chore: remove unused file
+b28ff6e77eef37a355c96f4561a073b33cfad221 feat: add build release guidelines and cargo configuration for xtask and target flags
+34f213f20ea6ae13c95dcd1d4587b70a2fc994ba fix(fonts): adjust latin_has pattern for Arc cached face
+117948191c45a4c5bc12d1001a362a02aaaf2dae fix(ui): support TTC Thai fonts, standard font label, and Thai preview in Header & Footer
+a74927aed8824c8225d6cd273e45931ff38fc920 fix(ui): ensure Thai font changes in Prepare a form trigger field redraw
+bf3774b4e6055543457ca3460f0b65523ddab3a8 fix(fonts): scale Arabic numerals in Thai Add-Text and fallback_pieces
+9effdadd305c05a4d59be9a03c12ea0c9a409d24 feat(ui): wire Thai font selection into 0.22.0 craft_ui dialogs and hotbar
+cb104815dac94994e16fe8d220e1d346ec51be99 feat: add craft fonts integration and Thai font discovery utilities
+a334624a626171846f8fc3ddc70b6534ae9e76ff feat: print workflow components
+639878a6ce9ee887dbfde6f4c657b0f3d557cc89 feat(print): remember all print settings in session only after printing
+a7357c1b55f9230624872adfc3b8b11b3ff4e015 style: format comment_props.rs
+7197aa49e0147836744433d1f7d55e2ce000bb3e chore(agent): add thai-rebase workflow skill

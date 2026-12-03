@@ -1,0 +1,151 @@
+# Maintaining Thai support on upstream PdfCraft
+
+## Branches and custody
+
+- `upstream-main` is a pristine snapshot of official `storytold/pdfcraft/main`.
+  It contains no Thai or maintenance commits. It is not the chosen release base.
+- `thai-support` is the stable working branch, independent of version naming.
+  Its currently qualified base is **v0.23.2**, commit
+  `1955e5635f37405e001a086eb00f06762d3296a7`. The base and source pins are in
+  `thai-maintenance.json`; the branch name does not claim all-version compatibility.
+- `thai-candidate/...` branches are fresh applications of the ordered Thai series
+  to an explicitly reviewed upstream tag. Validate these before promotion.
+- `integrate/v0.23.2-full-thai-branch` at
+  `a6cd6750e853fd6918fdaa15b86ac3d6b2817388` is the preserved historical full
+  16-commit fork integration. It is not the future maintenance path. Printing and
+  source agent/build configuration from that branch are absent from Thai support.
+
+The existing repository can follow upstream Git history without recreating it
+with GitHub's Fork button. Its GitHub default branch is not changed by this
+procedure. Repository Actions/settings, releases, tags and upstream publication
+are outside this procedure.
+
+## Remotes
+
+Inspect before configuring an existing checkout; never overwrite a foreign remote.
+
+```sh
+git remote -v
+# Required fetch identities:
+# upstream https://github.com/storytold/pdfcraft.git
+# origin   https://github.com/jsompis/pdfcraft.git
+# Prevent accidental upstream pushes using a local, non-network push URL:
+git remote set-url --push upstream disabled://read-only
+```
+
+The maintenance entrypoint checks both identities and requires that upstream push
+sentinel. It never pushes anything. Publish only to `origin`, explicitly.
+
+To refresh the pristine mirror, inspect official main, fetch it, compare the
+expected full SHA, and require a fast-forward from the previous snapshot. Stop
+if upstream rewrote history or the destination already has another lineage.
+Never merge Thai/metadata into `upstream-main`:
+
+```sh
+git ls-remote upstream refs/heads/main
+git fetch --no-tags upstream main
+git rev-parse upstream/main
+# Compare with the reviewed SHA; then from a separate clean mirror worktree:
+git merge --ff-only upstream/main
+# Only after checking the byte-exact tree and remote destination:
+git push origin upstream-main
+```
+
+Do not run that merge on `thai-support`. Initial mirror preparation and subsequent
+updates are explicit operator steps, not automatic or scheduled upgrades.
+
+## Upgrade using the maintained Thai delta
+
+Use Python 3 and Git supporting `merge-tree --write-tree` (locally tested Git 2.54).
+Read the new tag's AGENTS/build requirements, changes to font APIs, and any already
+implemented Thai support before applying anything. Use the existing clone/object
+store, not another independent clone.
+
+The example **v0.24.0 is illustrative only**: it was not fetched, applied or tested.
+Resolve whatever tag you actually choose from upstream to a reviewed full commit.
+Use an unused sibling worktree path and an unused candidate name.
+
+```sh
+# Run on clean thai-support, in the existing checkout.
+git status --porcelain=v1
+git ls-remote upstream refs/tags/v0.24.0 'refs/tags/v0.24.0^{}'
+python3 tools/thai_maintenance.py prepare \
+  --tag v0.24.0 --expected-base <reviewed-40-character-commit> \
+  --branch thai-candidate/v0.24.0-review1 \
+  --worktree /absolute/projects/pdfcraft-thai-candidate
+```
+
+`prepare` verifies remotes, locks, clean state, tag identity, source/fix pins and
+both raw patch checksums. It fetches only the explicit tag, creates a NEW
+worktree/branch, runs `git apply --check` followed by `git am --3way` in order, then
+commits maintenance metadata separately. It checks the exact feature tree on
+v0.23.2 and refuses printing, source agent/config and workflow changes.
+
+A rejected context or conflict stops the command and leaves all work and logs.
+Inspect `git status` in that candidate. Review only owned Thai hunks, stage files
+explicitly and use `git am --continue`, or save resolution work and use
+`git am --abort` to undo that active mailbox application. Never reset/clean/stash,
+remove locks, force-push, or silently discard overlapping upstream behavior.
+A changed patch series needs reviewed source-backed patches, updated checksum
+pins in the entrypoint/manifest, and a fresh qualification; it is not automatically
+rebased. If upstream already implements a Thai behavior, review retiring its patch.
+
+## Qualify the candidate
+
+Supply an existing, licensed craft-fonts manifest input. Reuse the same Cargo
+target directory across owned worktrees to avoid redundant storage. These are
+test inputs, not a new environment-variable workaround for ordinary app startup.
+
+```sh
+python3 tools/thai_maintenance.py verify \
+  --worktree /absolute/projects/pdfcraft-thai-candidate \
+  --font-input /absolute/projects/craft-fonts \
+  --target-dir /absolute/projects/pdfcraft-build-cache
+```
+
+This runs three exact library cases locally with `--locked --profile low-disk`:
+default build-hint versus runtime-directory discovery; actual Thai Fill & Sign /
+FreeText TextBox appearance, save/reopen and raster rendering with a required
+nonempty face; and Greek/Cyrillic Add Text save/reopen fallback. Zero selected tests,
+ignored tests or a missing positive Thai fixture cannot pass qualification.
+Source-bound receipts and hashed command logs are retained under the common Git
+directory's `thai-maintenance/`, with the licensed input file hashes and rendered
+PDF artifacts. The ordinary Cargo cache is used; no installer/global package or
+OCR model fetch is performed.
+
+For changed behavior beyond these checks, review and add the smallest necessary
+risk checks. This is not full GUI/accessibility, release packaging, physical
+printing or all-platform certification. See `docs/thai-textbox-repair.md` and the
+historical source/broken/fixed default-startup probe in the patch package's repair
+receipt. A machine without any usable Thai face still cannot draw Thai; no font
+binary is silently bundled.
+
+## Promote without rewriting history
+
+Return to the clean `thai-support` checkout. Use the receipt printed by verify:
+
+```sh
+python3 tools/thai_maintenance.py promote \
+  --candidate thai-candidate/v0.24.0-review1 \
+  --receipt /absolute/common-git-dir/thai-maintenance/<run>/receipt.json
+git status --porcelain=v1
+git show --no-patch --format=fuller HEAD
+git remote get-url --push origin
+git push origin thai-support
+git ls-remote origin refs/heads/thai-support
+```
+
+Promotion pins the verified candidate HEAD/tree and log hashes, previews the merge
+without altering stable, and **requires the entire predicted merged tree to equal
+the qualified candidate tree**. Only then does it create a normal two-parent
+merge commit. Thus existing stable history survives and stale old Thai hunks
+cannot be silently retained. If the preview conflicts or differs, STOP: reconcile
+the candidate against stable in a separate reviewed checkout, preserve upstream
+behavior, rerun the checks, and retry only once the exact-tree gate is satisfied.
+The tool does not manufacture a candidate tree with an ours merge or forced tree
+overwrite. If that cannot be achieved, report the concrete conflict for a
+maintainer decision rather than rewriting history.
+
+Verify the published branch SHA equals the local merge SHA. Do not force-push or
+advance stable just because upstream-main moved. Publication is explicit and
+separate from testing; no bot, scheduler or CI dispatch is installed.

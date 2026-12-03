@@ -1,0 +1,442 @@
+{
+  "tested_branch": "integrate/v0.23.2-full-thai-branch",
+  "tested_head": "a4c7fd95a8060aa5da3de809395de3114cd68fca",
+  "checks": [
+    {
+      "log": ".git/integration-review/fonts-functional-initial.log",
+      "log_sha256": "f3060d0e5da91c2abd4ace83665293025a95f71dbba4c2251067fa6b49e2fbcb",
+      "exit": 101,
+      "test_results": [
+        {
+          "status": "FAILED",
+          "passed": 154,
+          "failed": 4,
+          "ignored": 0,
+          "filtered_out": 0
+        }
+      ],
+      "invocation": {
+        "command": [
+          "cargo",
+          "test",
+          "--profile",
+          "low-disk",
+          "--target-dir",
+          ".git/integration-review/target",
+          "-p",
+          "pdfcraft-fonts",
+          "--lib",
+          "--",
+          "--test-threads=1"
+        ],
+        "started": "2026-12-03 13:11:46.656883"
+      },
+      "failures": [
+        "craft::tests::craft_fonts_are_optional_and_consistent",
+        "plan::tests::encodings_are_aligned_and_total_the_advances",
+        "plan::tests::face_coverage_is_remembered_per_face_and_character",
+        "plan::tests::substitution_and_unknown_scripts_come_out_counted"
+      ],
+      "proof_lines": []
+    },
+    {
+      "log": ".git/integration-review/fonts-thai-focused.log",
+      "log_sha256": "e136007a6a7b1c27b9b8a22a2a52ebdc252b8c19b1d5238a70eacb60f4839b00",
+      "exit": 0,
+      "test_results": [
+        {
+          "status": "ok",
+          "passed": 20,
+          "failed": 0,
+          "ignored": 0,
+          "filtered_out": 138
+        }
+      ],
+      "invocation": {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "--profile",
+          "low-disk",
+          "--target-dir",
+          ".git/integration-review/target",
+          "-p",
+          "pdfcraft-fonts",
+          "--lib",
+          "thai",
+          "--",
+          "--test-threads=1",
+          "--nocapture"
+        ],
+        "started": "2026-12-03 13:13:19.108034"
+      },
+      "failures": [],
+      "proof_lines": []
+    },
+    {
+      "log": ".git/integration-review/edit-thai-save-reopen.log",
+      "log_sha256": "16436dfd139448b688ac8c233b60e34c03e609aec52f506541867b5613f878aa",
+      "exit": 0,
+      "test_results": [
+        {
+          "status": "ok",
+          "passed": 1,
+          "failed": 0,
+          "ignored": 0,
+          "filtered_out": 703
+        }
+      ],
+      "invocation": {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "--profile",
+          "low-disk",
+          "--target-dir",
+          ".git/integration-review/target",
+          "-p",
+          "pdfcraft-edit",
+          "--lib",
+          "tests::added_thai_text_wraps_clusters_and_survives_reopen",
+          "--",
+          "--exact",
+          "--nocapture"
+        ],
+        "started": "2026-12-03 13:13:25.389570"
+      },
+      "failures": [],
+      "proof_lines": []
+    },
+    {
+      "log": ".git/integration-review/edit-greek-cyrillic.log",
+      "log_sha256": "de2e182f60d8e4ec3e0979441e64263ccd172ea5bd1ca8d38b060b03ad7e6229",
+      "exit": 0,
+      "test_results": [
+        {
+          "status": "ok",
+          "passed": 1,
+          "failed": 0,
+          "ignored": 0,
+          "filtered_out": 703
+        }
+      ],
+      "invocation": {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "--profile",
+          "low-disk",
+          "--target-dir",
+          ".git/integration-review/target",
+          "-p",
+          "pdfcraft-edit",
+          "--lib",
+          "tests::added_greek_and_cyrillic_use_vector_fallback_and_survive_reopen",
+          "--",
+          "--exact",
+          "--nocapture"
+        ],
+        "started": "2026-12-03 13:15:22.176916"
+      },
+      "failures": [],
+      "proof_lines": []
+    },
+    {
+      "log": ".git/integration-review/ui-print-session.log",
+      "log_sha256": "2a6a2af25f9b951f9e7a7fd98b8fa70417308e08578aebff58a659204ad43a94",
+      "exit": 0,
+      "test_results": [
+        {
+          "status": "ok",
+          "passed": 1,
+          "failed": 0,
+          "ignored": 0,
+          "filtered_out": 462
+        }
+      ],
+      "invocation": {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "--profile",
+          "low-disk",
+          "--target-dir",
+          ".git/integration-review/target",
+          "-p",
+          "pdfcraft-ui-egui",
+          "--lib",
+          "session_print_settings_are_remembered_only_after_printing",
+          "--",
+          "--nocapture"
+        ],
+        "started": "2026-12-03 13:15:54.421461"
+      },
+      "failures": [],
+      "proof_lines": []
+    },
+    {
+      "log": ".git/integration-review/fonts-complete-fixture.log",
+      "log_sha256": "1b1c2b57f356020ef4a3d8b265063e5dd574a19124a52083a51415249efdfd56",
+      "exit": 0,
+      "test_results": [
+        {
+          "status": "ok",
+          "passed": 158,
+          "failed": 0,
+          "ignored": 0,
+          "filtered_out": 0
+        }
+      ],
+      "invocation": {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "--profile",
+          "low-disk",
+          "--target-dir",
+          ".git/integration-review/target",
+          "-p",
+          "pdfcraft-fonts",
+          "--lib",
+          "--",
+          "--test-threads=1"
+        ],
+        "started": "2026-12-03 13:26:52.095923"
+      },
+      "failures": [],
+      "proof_lines": []
+    },
+    {
+      "log": ".git/integration-review/patch-fonts-thai.log",
+      "log_sha256": "43fab169c45cd99802c29e3647b9017f576718ad747ab885fcd9b928cf6f73a6",
+      "exit": 0,
+      "test_results": [
+        {
+          "status": "ok",
+          "passed": 20,
+          "failed": 0,
+          "ignored": 0,
+          "filtered_out": 138
+        }
+      ],
+      "invocation": {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "--profile",
+          "low-disk",
+          "--target-dir",
+          "<checkout>/.git/integration-review/target",
+          "-p",
+          "pdfcraft-fonts",
+          "--lib",
+          "thai",
+          "--",
+          "--test-threads=1",
+          "--nocapture"
+        ],
+        "started": "2026-12-03 13:28:35.287255"
+      },
+      "failures": [],
+      "proof_lines": []
+    },
+    {
+      "log": ".git/integration-review/patch-edit-thai.log",
+      "log_sha256": "8f2970e71a6a6f5c7fed30d179405acea44f441fc39e79c6fe7bf8d142f21f30",
+      "exit": 0,
+      "test_results": [
+        {
+          "status": "ok",
+          "passed": 1,
+          "failed": 0,
+          "ignored": 0,
+          "filtered_out": 703
+        }
+      ],
+      "invocation": {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "--profile",
+          "low-disk",
+          "--target-dir",
+          "<checkout>/.git/integration-review/target",
+          "-p",
+          "pdfcraft-edit",
+          "--lib",
+          "tests::added_thai_text_wraps_clusters_and_survives_reopen",
+          "--",
+          "--exact",
+          "--test-threads=1",
+          "--nocapture"
+        ],
+        "started": "2026-12-03 13:28:41.405507"
+      },
+      "failures": [],
+      "proof_lines": []
+    },
+    {
+      "log": ".git/integration-review/patch-edit-greek-cyrillic.log",
+      "log_sha256": "00207177bab3eb20aa92f353606b2b63a05771dc96ea57533558d55a6cf6439b",
+      "exit": 0,
+      "test_results": [
+        {
+          "status": "ok",
+          "passed": 1,
+          "failed": 0,
+          "ignored": 0,
+          "filtered_out": 703
+        }
+      ],
+      "invocation": {
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "--profile",
+          "low-disk",
+          "--target-dir",
+          "<checkout>/.git/integration-review/target",
+          "-p",
+          "pdfcraft-edit",
+          "--lib",
+          "tests::added_greek_and_cyrillic_use_vector_fallback_and_survive_reopen",
+          "--",
+          "--exact",
+          "--test-threads=1",
+          "--nocapture"
+        ],
+        "started": "2026-12-03 13:29:11.690004"
+      },
+      "failures": [],
+      "proof_lines": []
+    },
+    {
+      "log": ".git/integration-review/pdf-render-proof.log",
+      "log_sha256": "b1552616f4514afe752f74da54fd3ba47964b9717e48f2fab7f78a85c0040374",
+      "exit": 101,
+      "test_results": [],
+      "invocation": {
+        "command": [
+          "cargo",
+          "run",
+          "--locked",
+          "--profile",
+          "low-disk",
+          "--target-dir",
+          ".git/integration-review/target",
+          "-p",
+          "pdfcraft-edit",
+          "--example",
+          "thai_backport_proof",
+          "--",
+          ".git/integration-review/rendered-proof"
+        ],
+        "started": "2026-12-03 13:27:00.078580"
+      },
+      "failures": [],
+      "proof_lines": []
+    },
+    {
+      "log": ".git/integration-review/pdf-render-proof-initial.log",
+      "log_sha256": "0fd28acc3f0e8c6cf46c40838613428d65703d9e7030fd8c95b1d12d7e810f85",
+      "exit": 1,
+      "test_results": [],
+      "invocation": {
+        "command": [
+          "python3",
+          ".git/integration-review/run_pdf_proof.py"
+        ],
+        "started": "2026-12-03 13:22:05.339594"
+      },
+      "failures": [],
+      "proof_lines": []
+    },
+    {
+      "log": ".git/integration-review/pdf-render-proof-corrected.log",
+      "log_sha256": "2700b874bca505a94f4c906750534e64ff26e32f532ac48626e5e85ccab87d1d",
+      "exit": 0,
+      "test_results": [],
+      "invocation": {
+        "command": [
+          "cargo",
+          "run",
+          "--locked",
+          "--profile",
+          "low-disk",
+          "--target-dir",
+          ".git/integration-review/target",
+          "-p",
+          "pdfcraft-edit",
+          "--example",
+          "thai_backport_proof",
+          "--",
+          ".git/integration-review/rendered-proof"
+        ],
+        "started": "2026-12-03 13:27:36.009269"
+      },
+      "failures": [],
+      "proof_lines": [
+        "PASS: selected Noto Sans Thai, shaped Thai, rejected invalid font, embedded Type3 outlines, saved/reopened/extracted both Unicode lines; rendered 1200x520, 13434 ink pixels, zero warnings"
+      ]
+    }
+  ],
+  "fixture_source": "storytold/craft-fonts@16bbfc3d451fad51971ca3f2a28c1e69e279b67c",
+  "fixture_licenses": "OFL-1.1; retained next to local font inputs",
+  "initial_fixture_failure_explanation": "Noto-only manifest is nonempty but lacks the Japanese faces assumed by four existing full fonts-suite cases. Original failures are retained; add only pinned Shippori Mincho to qualify the existing cases, without altering tests.",
+  "scope": "local checks only; no GitHub Actions run requested",
+  "command_path_note": "Exact invocations remain in local logs; <checkout> and <patch-worktree> are workspace path parameters.",
+  "latest_scoped_counts": {
+    "full_integration": {
+      "passed": 161,
+      "failed": 0,
+      "blocked": 0,
+      "breakdown": "158 fonts + Thai save/reopen + Greek/Cyrillic save/reopen + print-session unit test"
+    },
+    "independent_thai_patch": {
+      "passed": 22,
+      "failed": 0,
+      "blocked": 0
+    },
+    "additional_artifact_scenario": {
+      "passed": 1,
+      "failed": 0,
+      "checks": "runtime font selection, invalid font refusal, Type3/ToUnicode resource inspection, full save/reopen/extraction, warning-free raster and visual inspection"
+    }
+  },
+  "fixture_hashes": {
+    "NotoSansThai.ttf": "5a1c559bb539583c8a1fd99d1c5b9491e5e14478c9cd2bd0970d5c3096cc9ef8",
+    "ShipporiMincho-Regular.ttf": "769b5269f0f9bc6534b352c0e6bd856a566e03ff788f107191c2d835863570b2"
+  },
+  "historical_failures": {
+    "fonts_initial": "154 passed, 4 failed with Noto-only incomplete CJK fixture; same unchanged 158 cases all passed with pinned Shippori added",
+    "artifact_manual_rustc": "manual rlib linkage failed before running proof; original log retained",
+    "artifact_first_cargo": "raw compressed-PDF byte spelling assertion failed; replaced with actual reopened Type3/ToUnicode dictionary inspection; corrected scenario passed"
+  },
+  "artifact_files": {
+    "thai-greek-cyrillic.png": {
+      "local_path": ".git/integration-review/rendered-proof/thai-greek-cyrillic.png",
+      "bytes": 22400,
+      "sha256": "9cf747983e54980bdc22f4e9e20ed2209b7d41ec5528c7152806df59201685cc"
+    },
+    "thai-greek-cyrillic.pdf": {
+      "local_path": ".git/integration-review/rendered-proof/thai-greek-cyrillic.pdf",
+      "bytes": 39940,
+      "sha256": "78dfaa2ff975f28de41a2fc895e56ec60a89b469152dd4067ae2798daf8d9fdb"
+    }
+  },
+  "remaining_limits": [
+    "interactive font switching and accessibility untested",
+    "physical printing and full print integration suite untested",
+    "clippy and full workspace suite not run",
+    "future release tags not certified",
+    "Actions-disabled setting operator-confirmed, not independently API-verified"
+  ]
+}
