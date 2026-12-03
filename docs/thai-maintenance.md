@@ -182,7 +182,10 @@ git merge-base --is-ancestor "$OLD_THAI" "$NEW_THAI"
 git merge-base --is-ancestor "$NEW_BASE" "$NEW_THAI"
 # Run only after ALL checks succeed. Exact leases are CAS guards, not permission
 # to rewrite history; the explicit ancestor checks above remain mandatory.
-git push --atomic \\\n  --force-with-lease=refs/heads/base:"$OLD_BASE" \\\n  --force-with-lease=refs/heads/thai-support:"$OLD_THAI" \\\n  origin "$NEW_BASE":refs/heads/base "$NEW_THAI":refs/heads/thai-support
+git push --atomic \
+  --force-with-lease=refs/heads/base:"$OLD_BASE" \
+  --force-with-lease=refs/heads/thai-support:"$OLD_THAI" \
+  origin "$NEW_BASE":refs/heads/base "$NEW_THAI":refs/heads/thai-support
 git ls-remote --symref origin HEAD 'refs/heads/*'
 ```
 
