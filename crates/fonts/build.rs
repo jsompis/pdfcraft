@@ -17,22 +17,48 @@ mod cjk_scripts;
 fn main() {
     println!("cargo::rerun-if-env-changed=CRAFT_FONTS_DIR");
     println!("cargo::rerun-if-env-changed=CRAFT_FONTS_REQUIRED");
+    println!("cargo::rerun-if-env-changed=CRAFT_THAI_REQUIRED");
     let mut src = String::from("pub static CRAFT_FONTS: &[EmbeddedFace] = &[\n");
     let required = std::env::var_os("CRAFT_FONTS_REQUIRED").is_some();
+    let thai_required = std::env::var_os("CRAFT_THAI_REQUIRED").is_some();
     if let Some(dir) = std::env::var_os("CRAFT_FONTS_DIR").map(PathBuf::from) {
+        if thai_required && let Err(error) = require_thai_face(&dir) {
+            println!("cargo::error=CRAFT_THAI_REQUIRED: {error}");
+        }
         match craft_fonts(&dir, required) {
             Ok(entries) => src.push_str(&entries),
-            Err(e) if required => println!("cargo::error=CRAFT_FONTS_DIR={}: {e}", dir.display()),
+            Err(e) if required || thai_required => println!("cargo::error=CRAFT_FONTS_DIR={}: {e}", dir.display()),
             Err(e) => println!("cargo::warning=building without craft-fonts: CRAFT_FONTS_DIR={}: {e}", dir.display()),
         }
-    } else if required {
-        println!("cargo::error=CRAFT_FONTS_REQUIRED is set but CRAFT_FONTS_DIR is missing");
+    } else if required || thai_required {
+        println!(
+            "cargo::error=required font input is missing; set CRAFT_FONTS_DIR (CRAFT_THAI_REQUIRED checks Thai only; CRAFT_FONTS_REQUIRED also checks native Hans input)"
+        );
     }
     src.push_str("];\n");
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap_or_default()).join("craft_fonts.rs");
     if let Err(e) = std::fs::write(&out, src) {
         println!("cargo::error=writing {}: {e}", out.display());
     }
+}
+
+/// A Thai-enabled build must contain a real Thai face. This requirement is independent
+/// of the broader CRAFT_FONTS_REQUIRED native-Hans packaging contract.
+fn require_thai_face(dir: &std::path::Path) -> Result<(), String> {
+    use skrifa::MetadataProvider as _;
+    let manifest = dir.join("fonts/manifest.txt");
+    let text =
+        std::fs::read_to_string(&manifest).map_err(|e| format!("{}: {e}; set CRAFT_FONTS_DIR to a craft-fonts checkout", manifest.display()))?;
+    let entries = craft_fonts_build::parse_manifest(&text).map_err(|e| e.to_string())?;
+    for entry in entries.iter().filter(|e| e.scripts.iter().any(|script| script == "Thai")) {
+        let path = dir.join(&entry.file);
+        let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let face = skrifa::FontRef::from_index(&bytes, entry.index).map_err(|e| format!("{}: invalid Thai font: {e}", path.display()))?;
+        if ['ก', 'น', '้', 'ำ'].into_iter().all(|ch| face.charmap().map(ch).is_some_and(|glyph| glyph.to_u32() != 0)) {
+            return Ok(());
+        }
+    }
+    Err("the input manifest contains no usable Thai face; add a licensed Thai font to craft-fonts before building a Thai-enabled app".into())
 }
 
 /// The main manifest, plus the native-only Simplified Chinese manifest. The latter is optional
@@ -127,6 +153,24 @@ fn manifest(dir: &std::path::Path, manifest: &std::path::Path, wasm: bool, stric
 #[cfg(test)]
 mod manifest_tests {
     use super::*;
+
+    #[test]
+    fn thai_requirement_rejects_missing_mislabeled_and_invalid_inputs() {
+        let root = std::env::temp_dir().join(format!("pdfcraft-required-thai-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("fonts")).unwrap();
+        assert!(require_thai_face(&root).is_err(), "missing manifest");
+        let line = |script| format!("Fixture | Regular | face.ttf | {script} | OFL-1.1 | OFL.txt | 00 | fixture\n");
+        std::fs::write(root.join("fonts/manifest.txt"), line("Latn")).unwrap();
+        assert!(require_thai_face(&root).unwrap_err().contains("no usable Thai face"));
+        std::fs::write(root.join("fonts/manifest.txt"), line("Thai")).unwrap();
+        assert!(require_thai_face(&root).is_err(), "missing asset");
+        std::fs::write(root.join("face.ttf"), b"not a font").unwrap();
+        assert!(require_thai_face(&root).unwrap_err().contains("invalid Thai font"));
+        std::fs::remove_file(root.join("face.ttf")).unwrap();
+        std::fs::remove_file(root.join("fonts/manifest.txt")).unwrap();
+        std::fs::remove_dir(root.join("fonts")).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
 
     /// Regression test: a required native-font manifest must declare at least one Hans face, while optional
     /// input accepts another script and a missing asset still fails.

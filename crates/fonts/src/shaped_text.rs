@@ -29,9 +29,11 @@ pub fn joins_previous(c: char) -> bool {
 /// Why Thai text can't be drawn, for a message an agent or user can act on.
 pub fn thai_message(e: GlyphError, text: &str) -> String {
     match e {
-        GlyphError::NoFont => "Thai text needs a Thai font, and this build has none; rebuild with CRAFT_FONTS_DIR pointing to a craft-fonts \
-                               checkout with a Thai face"
-            .into(),
+        GlyphError::NoFont => {
+            "Thai text needs a Thai font, and this build has none available; start this app with PDFCRAFT_THAI_FONT pointing to a licensed \
+                               Thai font file, or rebuild with CRAFT_FONTS_DIR pointing to a craft-fonts checkout with a Thai face"
+                .into()
+        }
         GlyphError::Missing => format!("the Thai font can't show \"{text}\""),
         GlyphError::TooComplex => "the Thai glyphs are too complex; use shorter text".into(),
     }

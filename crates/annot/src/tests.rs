@@ -5474,6 +5474,11 @@ fn baselines(content: &str) -> Vec<f64> {
 /// 1.2 em lines boxes are sized by. A build without a Thai face refuses the text, saying why.
 #[test]
 fn thai_in_fill_sign_text_and_text_boxes_is_drawn_from_the_thai_face() {
+    if let Ok(expected) = std::env::var("PDFCRAFT_TEST_THAI_EXPECT") {
+        let present = pdfcraft_fonts::document_thai_font().is_some();
+        assert_eq!(present, expected == "present", "qualification must exercise the requested real-font or missing-font branch");
+        eprintln!("qualified Thai fixture: {expected}");
+    }
     let mut doc = fixture();
     // Each line has the face's highest stack (น้ำ) and deepest descender (ฎู).
     let thai = "น้ำฎู บุญ\nปั้นน้ำฎู";
@@ -5495,7 +5500,7 @@ fn thai_in_fill_sign_text_and_text_boxes_is_drawn_from_the_thai_face() {
     }
     let reach = pdfcraft_fonts::shaped_text::thai_reach;
     let (lo, hi) = (reach("ฎู").unwrap()[0], reach("น้ำ").unwrap()[1]);
-    for (shape, size) in shapes.into_iter().zip([24.0, 30.0]) {
+    for (case, (shape, size)) in shapes.into_iter().zip([24.0, 30.0]).enumerate() {
         let t = add_annotation(&mut doc, &item(shape), &meta("t")).unwrap();
         let doc = reopen(&doc);
         let d = &list(&doc, 0)[t];
@@ -5515,6 +5520,18 @@ fn thai_in_fill_sign_text_and_text_boxes_is_drawn_from_the_thai_face() {
         let procs = font.get(b"CharProcs").and_then(|p| p.as_dict()).unwrap();
         assert!(procs.iter().all(|(_, g)| matches!(g, Object::Ref(_))), "glyph programs are stream objects");
         // Every line's ink lies inside the box: the appearance's BBox and its clip.
+        let bytes = pdfcraft_cos::write_full(&doc, &SaveOptions::default()).unwrap();
+        let mut renderer = pdfcraft_render::PageRenderer::new(Arc::new(bytes.clone()), pdfcraft_render::RenderConfig::default());
+        let raster = renderer.render(pdfcraft_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
+        assert!(raster.error.is_none() && raster.warnings.is_empty(), "{:?} {:?}", raster.error, raster.warnings);
+        assert!(raster.rgba.chunks_exact(4).any(|pixel| pixel[0] < 100 && pixel[1] < 100 && pixel[2] < 100), "the annotation renders ink");
+        if let Some(dir) = std::env::var_os("PDFCRAFT_TEST_ARTIFACT_DIR") {
+            let dir = std::path::PathBuf::from(dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(format!("free-text-{case}.pdf")), bytes).unwrap();
+            std::fs::write(dir.join(format!("free-text-{case}.rgba")), raster.rgba.as_ref()).unwrap();
+            std::fs::write(dir.join(format!("free-text-{case}.dimensions")), format!("{} {}", raster.width, raster.height)).unwrap();
+        }
         let (r, ys) = (rect(d), baselines(&content));
         let (top, bottom) = (ys.iter().copied().fold(f64::MIN, f64::max), ys.iter().copied().fold(f64::MAX, f64::min));
         assert!(top + hi * size <= r[3] + 1e-3 && bottom + lo * size >= r[1] - 1e-3, "{ys:?} at {size} in {r:?}");
