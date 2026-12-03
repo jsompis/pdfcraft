@@ -1,0 +1,116 @@
+{
+  "base_tag": "v0.23.2",
+  "base": "1955e5635f37405e001a086eb00f06762d3296a7",
+  "upstream_main": "1f262934822557831b5f6a8fb81a95516a74fab5",
+  "source": "7197aa49e0147836744433d1f7d55e2ce000bb3e",
+  "source_fix": "88867975f3ed1215aad5324580c6fac60a0ab546",
+  "pure_feature_tree": "ea7d5f7255c33c4a749dc63f42c8f89f22af9067",
+  "candidate": "b23a00dda06b8df0a315aace54f187f8685c9a10",
+  "qualified_tree": "9870b573f677ac5223990ba856fadaa3502614a2",
+  "promotion_commit": "e665db0db6a3a4210eeb8d760b377a0aa96bcc46",
+  "promotion_parents": [
+    "43c15b9f0cd16333307112f38a648ebf440d9e9d",
+    "b23a00dda06b8df0a315aace54f187f8685c9a10"
+  ],
+  "promotion_tree": "9870b573f677ac5223990ba856fadaa3502614a2",
+  "old_full_branch": "a6cd6750e853fd6918fdaa15b86ac3d6b2817388",
+  "patch_sha256": {
+    "0001-thai-font-support-v0.23.2.patch": "17198d726ce517e2df0c72302a59048ba2416c56ff6f655e90267864527c93fb",
+    "0002-restore-default-thai-textbox-discovery.patch": "6e3b6fda72c67f1b8449d9449de2183da2f196bd92adbe0912981e1182336ffe"
+  },
+  "checks": [
+    {
+      "name": "default-discovery",
+      "exit": 0,
+      "passed": true,
+      "log_sha256": "2aef8dd754c3fe3a60a4c6301f98247dc467603315de5246b896bc7329bb2a7a",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "--profile",
+        "low-disk",
+        "--target-dir",
+        "<checkout>/.git/textbox-repair/target",
+        "-p",
+        "pdfcraft-fonts",
+        "--lib",
+        "craft::tests::build_font_hint_does_not_hide_default_runtime_directories",
+        "--",
+        "--exact",
+        "--nocapture",
+        "--test-threads=1"
+      ]
+    },
+    {
+      "name": "thai-textbox-render",
+      "exit": 0,
+      "passed": true,
+      "log_sha256": "5b90004610d6ff87e4e9e87d467468e3d884c0cf4eb718c7926a39ed142b310d",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "--profile",
+        "low-disk",
+        "--target-dir",
+        "<checkout>/.git/textbox-repair/target",
+        "-p",
+        "pdfcraft-annot",
+        "--lib",
+        "tests::thai_in_fill_sign_text_and_text_boxes_is_drawn_from_the_thai_face",
+        "--",
+        "--exact",
+        "--nocapture",
+        "--test-threads=1"
+      ]
+    },
+    {
+      "name": "greek-cyrillic",
+      "exit": 0,
+      "passed": true,
+      "log_sha256": "16e4c7c583f328e86a70b9ede2ad3de3fba33a0f6b4f871a133ca0ed9c57919d",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "--profile",
+        "low-disk",
+        "--target-dir",
+        "<checkout>/.git/textbox-repair/target",
+        "-p",
+        "pdfcraft-edit",
+        "--lib",
+        "tests::added_greek_and_cyrillic_use_vector_fallback_and_survive_reopen",
+        "--",
+        "--exact",
+        "--nocapture",
+        "--test-threads=1"
+      ]
+    }
+  ],
+  "focused_rust_passed": 3,
+  "focused_rust_failed": 0,
+  "default_probe": {
+    "head": "e665db0db6a3a4210eeb8d760b377a0aa96bcc46",
+    "tree": "9870b573f677ac5223990ba856fadaa3502614a2",
+    "exit": 0,
+    "log_sha256": "8d59a066bf77b70f50f94425d250683d7dd18ab145ad280c9964f0432b00c8cb",
+    "font_environment": "none supplied; ordinary Cargo config; zero embedded faces, runtime host Thai face",
+    "outcome": "actual add_annotation Shape::TextBox succeeds"
+  },
+  "entrypoint": {
+    "prepare": "both apply --check and am --3way succeeded; exact feature tree matches",
+    "collision_negative": "existing candidate refused before any worktree/branch mutation; exit 1 expected",
+    "promote": "merge-tree preview equaled qualified entire candidate tree; normal two-parent merge; no force"
+  },
+  "source_scope": "only Thai patches plus separate maintenance/provenance metadata; no printing/.agent/.cargo/.github source changes",
+  "logs": "<common-git-dir>/thai-maintenance/",
+  "limits": [
+    "Current v0.23.2 only; v0.24.0 is an untested documentation example",
+    "Focused default TextBox probe and library render checks, not interactive GUI or full desktop release build",
+    "No CI dispatch/settings change, global install, new font asset, or upstream write",
+    "Future conflicts or stale-tree preview stop for reviewed reconciliation; no compatibility guarantee",
+    "Metadata-only receipt commit after qualification does not change product sources"
+  ]
+}

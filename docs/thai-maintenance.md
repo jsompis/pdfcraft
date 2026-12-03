@@ -20,6 +20,18 @@ with GitHub's Fork button. Its GitHub default branch is not changed by this
 procedure. Repository Actions/settings, releases, tags and upstream publication
 are outside this procedure.
 
+## Current qualification
+
+The entrypoint was exercised on a fresh v0.23.2 candidate: both mailbox patches
+applied and its feature tree matched the previously qualified exact-base tree.
+All three focused Rust cases passed, an existing-name collision refused mutation,
+and promotion produced the same entire tree through a normal two-parent merge.
+A separate actual TextBox probe on stable succeeded under ordinary Cargo defaults
+with zero embedded faces and runtime host discovery. See
+`patches/thai-font-support/maintenance-validation.json` for frozen source/tree,
+commands, log hashes and limits. The later receipt/docs commit changes no product
+source; full desktop GUI and future-version compatibility remain unverified.
+
 ## Remotes
 
 Inspect before configuring an existing checkout; never overwrite a foreign remote.
