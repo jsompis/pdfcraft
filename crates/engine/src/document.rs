@@ -709,6 +709,12 @@ impl Document {
         self.editor.as_ref().and_then(|e| pdfcraft_annot::props(&e.cos, page, index))
     }
 
+    pub fn field_thai_font(&self, name: &str) -> Option<String> {
+        let e = self.editor.as_ref()?;
+        let f = self.form.iter().find(|f| f.name == name)?;
+        pdfcraft_forms::appearance::thai_font_name(&e.cos, f)
+    }
+
     /// A form field's Appearance-tab look (borders, colours, font).
     pub fn field_look(&self, name: &str) -> Option<pdfcraft_forms::Look> {
         let e = self.editor.as_ref()?;

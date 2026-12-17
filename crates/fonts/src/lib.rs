@@ -25,8 +25,8 @@ pub use craft::{
     bundled_tlwg_typewriter_font, clear_active_thai_font, document_arabic_font, document_devanagari_font, document_hebrew_font,
     document_japanese_font, document_japanese_font_for_style, document_japanese_fonts_for_style, document_latin_fonts, document_thai_font,
     font_directories, load_custom_thai_font, load_custom_thai_font_named, register_custom_thai_font, rescan_thai_fonts, set_active_thai_font_by_name,
-    set_active_thai_font_by_path, set_active_thai_font_entry, ui_arabic_fonts, ui_chinese_fonts, ui_cjk_fonts, ui_devanagari_fonts, ui_hebrew_fonts,
-    ui_japanese_fonts, ui_telugu_fonts, ui_thai_fonts,
+    set_active_thai_font_by_path, set_active_thai_font_entry, thai_font_named, ui_arabic_fonts, ui_chinese_fonts, ui_cjk_fonts, ui_devanagari_fonts,
+    ui_hebrew_fonts, ui_japanese_fonts, ui_telugu_fonts, ui_thai_fonts, with_thai_face,
 };
 pub use craft_pdf::fonts::{
     Std14, Std14Match, UnicodeCMap, encodings, first_non_win_ansi, fits_win_ansi, win_ansi, win_ansi_byte, win_ansi_char, win_ansi_encodable,

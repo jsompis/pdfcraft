@@ -675,7 +675,13 @@ pub(crate) fn build_on_page(doc: &Document, d: &Dict, page: Option<[f64; 4]>) ->
         b"FileAttachment" => return draw_icon(&context, "PushPin", [0.0, 0.47, 0.84], drawing),
         b"Stamp" => return draw_stamp(&context, drawing),
         // The face a text box's `/DA` font names in the form's `/DR`, when it names one.
-        b"FreeText" => return draw_free_text(&context, drawing, crate::text_style::dr_face(doc, d)),
+        b"FreeText" => {
+            let draw = || draw_free_text(&context, drawing, crate::text_style::dr_face(doc, d));
+            if let Some(key) = crate::modify::saved_font(d) {
+                return pdfcraft_fonts::with_thai_face(pdfcraft_fonts::thai_font_named(key.strip_prefix("thai:")?)?, draw);
+            }
+            return draw();
+        }
         _ => {}
     }
     let mut drawing = drawing;

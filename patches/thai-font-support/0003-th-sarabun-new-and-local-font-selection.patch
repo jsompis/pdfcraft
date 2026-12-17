@@ -1,0 +1,1706 @@
+From: PdfCraft Thai maintenance <pdfcraft-thai@localhost.invalid>
+Date: Thu, 17 Dec 2026 07:41:20 +0700
+Subject: [PATCH 3/3] Prefer TH Sarabun New and scope Thai font choices to PDF objects
+
+Keep font discovery local. Record font names rather than host paths and
+use the document history for font changes. Include regression coverage.
+---
+diff --git a/crates/annot/src/appearance.rs b/crates/annot/src/appearance.rs
+index 9bdda6b0db819a8c21e31f9aa3841c085d6c8315..d6d2cdc482f6bd8e55ace06a64a6c400139b2b21 100644
+--- a/crates/annot/src/appearance.rs
++++ b/crates/annot/src/appearance.rs
+@@ -675,7 +675,13 @@ pub(crate) fn build_on_page(doc: &Document, d: &Dict, page: Option<[f64; 4]>) ->
+         b"FileAttachment" => return draw_icon(&context, "PushPin", [0.0, 0.47, 0.84], drawing),
+         b"Stamp" => return draw_stamp(&context, drawing),
+         // The face a text box's `/DA` font names in the form's `/DR`, when it names one.
+-        b"FreeText" => return draw_free_text(&context, drawing, crate::text_style::dr_face(doc, d)),
++        b"FreeText" => {
++            let draw = || draw_free_text(&context, drawing, crate::text_style::dr_face(doc, d));
++            if let Some(key) = crate::modify::saved_font(d) {
++                return pdfcraft_fonts::with_thai_face(pdfcraft_fonts::thai_font_named(key.strip_prefix("thai:")?)?, draw);
++            }
++            return draw();
++        }
+         _ => {}
+     }
+     let mut drawing = drawing;
+diff --git a/crates/annot/src/create.rs b/crates/annot/src/create.rs
+index 5af547970ee3e7aea60a89c68eca89cf2bcceab7..5b2911338bc59a37925175109df414853e604ff4 100644
+--- a/crates/annot/src/create.rs
++++ b/crates/annot/src/create.rs
+@@ -313,6 +313,16 @@ pub(crate) fn on_side(rect: [f64; 4], side: Side, end: [f64; 2]) -> bool {
+ 
+ /// Add a comment; returns its index in the page's `/Annots`.
+ pub fn add_annotation(doc: &mut Document, new: &NewAnnotation, meta: &Meta) -> Result<usize, AnnotError> {
++    add_inner(doc, new, meta, None)
++}
++
++pub fn add_text_with_font(doc: &mut Document, new: &NewAnnotation, font: &str, meta: &Meta) -> Result<usize, AnnotError> {
++    if !matches!(new.shape, Shape::Typewriter { .. } | Shape::TextBox { .. } | Shape::Callout { .. }) {
++        return Err(AnnotError::Invalid("Expected free text".into()));
++    }
++    crate::modify::with_font(Some(font), || add_inner(doc, new, meta, Some(font)))
++}
++fn add_inner(doc: &mut Document, new: &NewAnnotation, meta: &Meta, font: Option<&str>) -> Result<usize, AnnotError> {
+     let page = page_ref(doc, new.page)?;
+     let style = &new.style;
+     validate_style(style)?;
+@@ -501,7 +511,20 @@ pub fn add_annotation(doc: &mut Document, new: &NewAnnotation, meta: &Meta) -> R
+                 d.set(b"C".to_vec(), rgb(f));
+             }
+             border(&mut d);
+-            rich_text(&mut d);
++            if font.is_none()
++                && new.contents.chars().any(pdfcraft_fonts::shaped_text::is_thai)
++                && let Some(entry) = pdfcraft_fonts::active_thai_font_entry()
++                && entry.name == "TH Sarabun New"
++                && pdfcraft_fonts::thai_font_named(&entry.name).is_some()
++            {
++                d.set(b"PCThaiFont".to_vec(), PdfString::text(&entry.name));
++            }
++            if let Some(font) = font {
++                let style = crate::text_style::text_style(&d, None);
++                crate::modify::apply_font(&mut d, style, font);
++            } else {
++                rich_text(&mut d);
++            }
+             if !matches!(new.shape, Shape::Callout { .. }) {
+                 // The text is laid out for the page as displayed, like a stamp's label.
+                 let turn = pdfcraft_model::pages(doc).get(new.page).map_or(0, |p| p.rotation(doc));
+diff --git a/crates/annot/src/info.rs b/crates/annot/src/info.rs
+index e91bb94e0ac911080ecf935a6da9d3d5c9ebd7c0..3b94b0cb1d42d43bed12593d5e977a243a826f98 100644
+--- a/crates/annot/src/info.rs
++++ b/crates/annot/src/info.rs
+@@ -319,6 +319,7 @@ pub struct Props {
+     pub fill: Option<Rgb>,
+     /// Text boxes, typewriter text and callouts: the `/DA` font size in points.
+     pub font_size: Option<f64>,
++    pub font: Option<String>,
+     /// Text boxes, typewriter text and callouts: the border's own colour (`None`: the text's).
+     pub border_color: Option<Rgb>,
+     /// Text boxes and typewriter text: the border's shape (callouts have none to choose).
+@@ -368,6 +369,16 @@ pub fn props(doc: &Document, page: usize, index: usize) -> Option<Props> {
+         locked: annotation_flags(doc, d) & FLAG_LOCKED != 0,
+         fillable: fillable(&subtype),
+         fill: fill_of(d),
++        font: style.map(|s| {
++            crate::modify::saved_font(d).unwrap_or_else(|| {
++                match s.face {
++                    pdfcraft_fonts::Std14::TimesRoman => "Times",
++                    pdfcraft_fonts::Std14::Courier => "Courier",
++                    _ => "Helvetica",
++                }
++                .to_owned()
++            })
++        }),
+         font_size: style.map(|s| s.size),
+         border_color: (subtype == "FreeText").then(|| appearance::da_border(d)).flatten(),
+         border_shape: (subtype == "FreeText" && !d.contains(b"CL")).then(|| BorderShape::of(d)),
+diff --git a/crates/annot/src/lib.rs b/crates/annot/src/lib.rs
+index 63ff5a5be01ac366e9c22810e1317d9f4f634f99..7f0d12fad074528541629c1836df76014997c252 100644
+--- a/crates/annot/src/lib.rs
++++ b/crates/annot/src/lib.rs
+@@ -30,8 +30,8 @@ mod types;
+ #[cfg(test)]
+ use create::num_array;
+ pub use create::{
+-    CALLOUT_KNEE_LINE, CUSTOM_LINE_BAND, CUSTOM_LINE_TEXT, Side, add_annotation, callout_attach, callout_knee, callout_knee_on, callout_side,
+-    custom_stamp_size, orient_image_stamp,
++    CALLOUT_KNEE_LINE, CUSTOM_LINE_BAND, CUSTOM_LINE_TEXT, Side, add_annotation, add_text_with_font, callout_attach, callout_knee, callout_knee_on,
++    callout_side, custom_stamp_size, orient_image_stamp,
+ };
+ pub use draw::{AppearanceCache, set_appearance, with_missing_appearances, with_missing_appearances_cached};
+ pub use info::{PopupInfo, Props, Summary, is_comment_subtype, is_group_subordinate, props, set_info, summaries};
+@@ -45,8 +45,8 @@ pub use model3d::{Model3d, Model3dKind, model_3d, model_3d_annotations};
+ pub(crate) use modify::n;
+ pub use modify::{
+     add_reply, add_text_replacement, deletable, delete_annotation, erase_ink, fillable, goes_with, lift_annotation, move_annotation, release_members,
+-    set_border_color, set_border_shape, set_contents, set_fill, set_font_size, set_locked, set_marked, set_part_opacity, set_points, set_popup,
+-    set_rect, set_review_state, set_style, with_replies_and_popups,
++    set_border_color, set_border_shape, set_contents, set_fill, set_font, set_font_size, set_locked, set_marked, set_part_opacity, set_points,
++    set_popup, set_rect, set_review_state, set_style, with_replies_and_popups,
+ };
+ pub use threed::{Activation as Activation3d, MAX_MODEL_BYTES, ModelFormat, NewModel3d, PosterPicture, add_3d_model, check_model};
+ pub use types::{
+diff --git a/crates/annot/src/modify.rs b/crates/annot/src/modify.rs
+index 6566337ca1f0111a3af05c74ff37a649c54b5a80..aff5dfe23fca46e584af245280abe0a85fe00700 100644
+--- a/crates/annot/src/modify.rs
++++ b/crates/annot/src/modify.rs
+@@ -63,7 +63,7 @@ fn restyle_text(d: &mut Dict, style: TextStyle) {
+ 
+ /// [`restyle_text`] with the border colour `border` (`None`: the text's).
+ fn restyle_text_bordered(d: &mut Dict, style: TextStyle, border: Option<crate::Rgb>) {
+-    let font = text_style::da_font_name(d).unwrap_or_else(|| "Helv".into());
++    let font = text_style::da_font_name(d).unwrap_or_else(|| text_style::resource_name(style.face).into());
+     let [r, g, b] = style.color.map(|x| x.clamp(0.0, 1.0));
+     let stroke = border.map(|c| c.map(|x| x.clamp(0.0, 1.0))).map(|[r, g, b]| format!("{} {} {} RG ", n(r), n(g), n(b))).unwrap_or_default();
+     d.set(b"DA".to_vec(), PdfString::literal(format!("{} {} {} rg {stroke}/{font} {} Tf", n(r), n(g), n(b), n(style.size)).into_bytes()));
+@@ -301,6 +301,10 @@ pub fn set_contents(doc: &mut Document, page: usize, index: usize, text: &str, m
+     let (_, r) = annot_ref(doc, page, index)?;
+     let before = annot_dict(doc, r);
+     let free_text = before.name(b"Subtype") == Some(b"FreeText");
++    let choice = saved_font(&before);
++    with_font(choice.as_deref(), || set_contents_inner(doc, r, before, free_text, text, meta))
++}
++fn set_contents_inner(doc: &mut Document, r: ObjRef, before: Dict, free_text: bool, text: &str, meta: &Meta) -> Result<(), AnnotError> {
+     refuse_undrawable_thai(free_text, text)?;
+     let snug = free_text && is_snug(&before);
+     // The text keeps the look it is drawn with (`/DA`, or `/DS` where it sets one).
+@@ -1266,7 +1270,43 @@ pub fn set_font_size(doc: &mut Document, page: usize, index: usize, size: f64, m
+     if d.name(b"Subtype") != Some(b"FreeText") {
+         return Err(AnnotError::Invalid("only text boxes, typewriter text and callouts have a font size".into()));
+     }
+-    if !size.is_finite() || !(1.0..=400.0).contains(&size) {
++    let choice = saved_font(&d);
++    with_font(choice.as_deref(), || resize_or_restyle(doc, r, d, Some(size), None, meta))
++}
++
++pub(crate) fn saved_font(d: &Dict) -> Option<String> {
++    if d.name(b"Subtype") != Some(b"FreeText") {
++        return None;
++    }
++    d.get(b"PCThaiFont").and_then(Object::as_string).map(PdfString::to_text).map(|name| format!("thai:{name}"))
++}
++
++pub(crate) fn with_font<T>(choice: Option<&str>, run: impl FnOnce() -> Result<T, AnnotError>) -> Result<T, AnnotError> {
++    match choice {
++        None | Some("Helvetica" | "Courier" | "Times") => run(),
++        Some(key) => {
++            let face = key
++                .strip_prefix("thai:")
++                .filter(|n| n.len() <= 1024)
++                .and_then(pdfcraft_fonts::thai_font_named)
++                .ok_or_else(|| AnnotError::Invalid("Selected font unavailable. Choose an installed Thai font.".into()))?;
++            pdfcraft_fonts::with_thai_face(face, run)
++        }
++    }
++}
++
++pub fn set_font(doc: &mut Document, page: usize, index: usize, font: &str, meta: &Meta) -> Result<(), AnnotError> {
++    let (_, r) = annot_ref(doc, page, index)?;
++    unlocked(doc, r)?;
++    let d = annot_dict(doc, r);
++    if d.name(b"Subtype") != Some(b"FreeText") {
++        return Err(AnnotError::Invalid("Only free text supports font changes".into()));
++    }
++    with_font(Some(font), || resize_or_restyle(doc, r, d, None, Some(font), meta))
++}
++
++fn resize_or_restyle(doc: &mut Document, r: ObjRef, d: Dict, size: Option<f64>, font: Option<&str>, meta: &Meta) -> Result<(), AnnotError> {
++    if size.is_some_and(|size| !size.is_finite() || !(1.0..=400.0).contains(&size)) {
+         return Err(AnnotError::Invalid("font size must be 1\u{2013}400 pt".into()));
+     }
+     refuse_foreign_text(doc, &d)?;
+@@ -1275,7 +1315,11 @@ pub fn set_font_size(doc: &mut Document, page: usize, index: usize, size: f64, m
+     let drawn = text_style::text_style(&d, text_style::dr_face(doc, &d));
+     let before = d;
+     doc.update_dict(r, |d| {
+-        restyle_text(d, TextStyle { size, ..drawn });
++        if let Some(font) = font {
++            apply_font(d, drawn, font);
++        } else {
++            restyle_text(d, TextStyle { size: size.unwrap_or(drawn.size), ..drawn });
++        }
+         touch(d, meta);
+     })?;
+     let text = text_value(doc, &annot_dict(doc, r), b"Contents").unwrap_or_default();
+@@ -1298,6 +1342,23 @@ pub fn set_font_size(doc: &mut Document, page: usize, index: usize, size: f64, m
+     result
+ }
+ 
++pub(crate) fn apply_font(d: &mut Dict, mut style: TextStyle, font: &str) {
++    if let Some(name) = font.strip_prefix("thai:") {
++        d.set(b"PCThaiFont".to_vec(), PdfString::text(name));
++        restyle_text(d, style);
++    } else {
++        d.remove(b"PCThaiFont");
++        style.face = match font {
++            "Times" => Std14::TimesRoman,
++            "Courier" => Std14::Courier,
++            _ => Std14::Helvetica,
++        };
++        let border = appearance::da_border(d);
++        d.remove(b"DA");
++        restyle_text_bordered(d, style, border);
++    }
++}
++
+ /// Whether a comment has a fill: `/IC` for shapes, `/C` for FreeText (§12.5.6).
+ pub fn fillable(subtype: &str) -> bool {
+     matches!(subtype, "Square" | "Circle" | "Polygon" | "FreeText")
+diff --git a/crates/annot/src/tests.rs b/crates/annot/src/tests.rs
+index f2c284b91f88dccf84e660a6efc0583bdfde81f3..67adcce361925afdfe3e38820dbe372f07fbca15 100644
+--- a/crates/annot/src/tests.rs
++++ b/crates/annot/src/tests.rs
+@@ -5712,3 +5712,31 @@ endstream",
+     assert!(list(&doc, 0)[0].contains(b"AAPL:AKExtras"));
+     assert!(doc.repair_log().is_empty(), "{:?}", doc.repair_log());
+ }
++
++#[test]
++fn font_selection_survives_save_and_is_local_to_free_text() {
++    let mut doc = fixture();
++    let item = new(0, Shape::TextBox { rect: [50., 600., 400., 650.], font_size: 16. });
++    let a = add_text_with_font(&mut doc, &item, "Courier", &meta("first")).unwrap();
++    let b = add_text_with_font(&mut doc, &item, "Times", &meta("second")).unwrap();
++    let mut doc = reopen(&doc);
++    assert!(text(&list(&doc, 0)[a], b"DA").contains("/Cour "));
++    assert!(text(&list(&doc, 0)[b], b"DA").contains("/TiRo "));
++    let before = props(&doc, 0, a).unwrap();
++    assert!(set_font(&mut doc, 0, a, "thai:/missing.ttf", &meta("bad")).is_err());
++    assert_eq!(props(&doc, 0, a).unwrap(), before);
++    if let Some(entry) = pdfcraft_fonts::available_thai_fonts().first() {
++        eprintln!("qualified font selection");
++        let font = format!("thai:{}", entry.name);
++        set_font(&mut doc, 0, a, &font, &meta("font")).unwrap();
++        set_contents(&mut doc, 0, a, "น้ำ 9 ๙", &meta("content")).unwrap();
++        let mut doc = reopen(&doc);
++        let after = props(&doc, 0, a).unwrap();
++        assert_eq!(after.font, Some(font));
++        assert_eq!(after.font_size, before.font_size);
++        assert_eq!(props(&doc, 0, b).unwrap().font.as_deref(), Some("Times"));
++        assert!(ap_content(&doc, &list(&doc, 0)[a]).contains("/PCTh"));
++        set_font(&mut doc, 0, a, "Helvetica", &meta("reset")).unwrap();
++        assert!(!list(&doc, 0)[a].contains(b"PCThaiFont"));
++    }
++}
+diff --git a/crates/automation/src/comments.rs b/crates/automation/src/comments.rs
+index 4e7d2c491a2b4a3827b290dd28e48994cf95440a..0c60fec1dc5f572f129e1599c388ddd2a398e716 100644
+--- a/crates/automation/src/comments.rs
++++ b/crates/automation/src/comments.rs
+@@ -786,6 +786,9 @@ impl Automation {
+         if fill_opacity.is_some() || text_opacity.is_some() {
+             edits.push(Edit::PartOpacity { page, index, fill: fill_opacity, text: text_opacity });
+         }
++        if let Some(font) = a.opt_str("font")? {
++            edits.push(Edit::FontAnnotation { page, index, font: font.into() });
++        }
+         if let Some(size) = a.opt_num("font_size")? {
+             if !(1.0..=400.0).contains(&size) {
+                 return Err(ToolError::InvalidArgs("font_size must be 1–400 pt".into()));
+@@ -819,7 +822,7 @@ impl Automation {
+         }
+         if edits.is_empty() {
+             return Err(ToolError::InvalidArgs(
+-                "nothing to change: pass contents, color, opacity, fill_opacity, text_opacity, width, fill, border_color, border_shape, font_size, rect, move or points".into(),
++                "nothing to change: pass contents, color, opacity, fill_opacity, text_opacity, width, fill, border_color, border_shape, font, font_size, rect, move or points".into(),
+             ));
+         }
+         let edit = if edits.len() == 1 { edits.remove(0) } else { Edit::Batch { label: "Edit comment".into(), edits } };
+diff --git a/crates/automation/src/forms.rs b/crates/automation/src/forms.rs
+index 035aa49d33be5bcbdf4c9744bb472548d8e55ef8..22573eb7d19b39253d4dad9877775aec62bd4aca 100644
+--- a/crates/automation/src/forms.rs
++++ b/crates/automation/src/forms.rs
+@@ -646,6 +646,7 @@ impl Automation {
+             }
+         };
+         Ok(FieldProps {
++            thai_font: a.opt_str("thai_font")?.map(|s| (!s.is_empty()).then(|| s.to_owned())),
+             rect,
+             export_value: a
+                 .opt_str("export_value")?
+diff --git a/crates/automation/src/tools.rs b/crates/automation/src/tools.rs
+index b9da1dbed5b3db0550e159530b2320592087af92..9f1ca9b92acac28c8a7eede5debf35434e0e62d0 100644
+--- a/crates/automation/src/tools.rs
++++ b/crates/automation/src/tools.rs
+@@ -671,6 +671,7 @@ pub fn tools() -> Vec<ToolDef> {
+                 "default": { "type": "string" },
+                 "check_style": { "type": "string", "enum": ["check", "circle", "cross", "diamond", "square", "star"], "description": "Check boxes and radio buttons: the mark shown when on." },
+                 "flags": { "type": "object", "additionalProperties": { "type": "boolean" } },
++                "thai_font":{"type":"string","description":"Installed Thai face name for text or combo fields. Empty restores automatic selection."},
+                 "font_size": { "type": "number", "minimum": 0 },
+                 "rect": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4, "description": "Move/resize: points from the top-left of the displayed page." },
+                 "rotation": { "type": "integer", "enum": [0, 90, 180, 270], "description": "Widget rotation in degrees, counterclockwise. The field keeps its rectangle; its content turns inside it." },
+@@ -1136,6 +1137,7 @@ pub fn tools() -> Vec<ToolDef> {
+                 "fill": { "type": "string", "description": "Interior colour of a rectangle, oval, polygon, text box or callout: #RRGGBB, a colour name, or \"none\" for no fill." },
+                 "border_color": { "type": "string", "description": "A text box's, typewriter text's or callout's border colour: #RRGGBB, a colour name, or \"text\" for the text's colour." },
+                 "border_shape": { "type": "string", "enum": ["rectangle", "oval", "circle"], "description": "A text box's or typewriter text's border shape: an oval or a circle goes around the text, which keeps its place." },
++                "font": {"type":"string","description":"Free text font. Use Helvetica, Courier, Times or thai: followed by a locally installed Thai face name."},
+                 "font_size": { "type": "number", "minimum": 1, "maximum": 400, "description": "Font size in points of a text box, typewriter text or callout; the box grows to hold the text." },
+                 "rect": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4 },
+                 "move": point(),
+diff --git a/crates/edit/src/tests.rs b/crates/edit/src/tests.rs
+index 2a228b9e245027d45b19045c64572115ce64378a..039106ec5e75410527c9f357d3540c6994d8eeb4 100644
+--- a/crates/edit/src/tests.rs
++++ b/crates/edit/src/tests.rs
+@@ -8677,7 +8677,11 @@ fn added_thai_text_wraps_clusters_and_survives_reopen() {
+     add_content(&mut doc, 0, &Content::Text(t.clone())).unwrap();
+     let reopened = reopen(&doc);
+     assert_eq!(list_added(&reopened)[0].content, Content::Text(AddedText { rect: super::added::text_rect(&t), ..t.clone() }));
+-    let narrow = AddedText { rect: [0.0, 0.0, 16.0, 200.0], text: "กิ่กิ่กิ่".into(), ..t.clone() };
++    // Make a single cluster fit even for narrow faces, with no room for a second.
++    let advance = pdfcraft_fonts::shape_thai("กิ่").unwrap()[0].advance * t.size;
++    let narrow = AddedText {
++        char_spacing: (t.size - advance).max(0.0), rect: [0.0, 0.0, 16.0, 200.0], text: "กิ่กิ่กิ่".into(), ..t.clone()
++    };
+     assert_eq!(super::added::lines(&narrow), ["กิ่", "กิ่", "กิ่"]);
+     update_content(&mut doc, 0, 0, &Content::Text(AddedText { text: "แก้ไข น้ำ".into(), ..t.clone() })).unwrap();
+     assert!(!own(&doc, 0).is_empty());
+@@ -8715,7 +8719,11 @@ fn added_thai_text_wraps_between_dictionary_words() {
+     let rows = super::added::lines(&spaced);
+     assert!(rows.iter().all(|r| !r.starts_with(' ') && !r.ends_with(' ')), "{rows:?}");
+     assert_eq!(rows.concat(), "น้ำประปาสะอาดปลอดภัย");
+-    let narrow = AddedText { rect: [0.0, 0.0, 16.0, 200.0], text: "กิ่กิ่กิ่".into(), ..t.clone() };
++    // Make a single cluster fit even for narrow faces, with no room for a second.
++    let advance = pdfcraft_fonts::shape_thai("กิ่").unwrap()[0].advance * t.size;
++    let narrow = AddedText {
++        char_spacing: (t.size - advance).max(0.0), rect: [0.0, 0.0, 16.0, 200.0], text: "กิ่กิ่กิ่".into(), ..t.clone()
++    };
+     assert_eq!(super::added::lines(&narrow), ["กิ่", "กิ่", "กิ่"]);
+     // Spaces that open a paragraph are kept, but they are not a row of their own: a first word
+     // too wide to fit after them stays on the first row (or breaks between clusters there).
+@@ -15833,7 +15841,7 @@ fn explicit_builtin_thai_replaces_an_unavailable_source_without_installing_a_fon
+     }
+     assert!(choice.is_some(), "the document-font menu must offer a bundled Thai replacement");
+     let error = text::rewrite_block(&mut doc, 0, 0, Some("นน"), &text::BlockStyle::default()).unwrap_err().to_string();
+-    assert!(error.contains("UnavailableThai") && error.contains("Noto Sans Thai"), "{error}");
++    assert!(error.contains("UnavailableThai") && error.contains(pdfcraft_fonts::document_thai_font().unwrap().family), "{error}");
+     let draft = "น้ำ กิ่ กี้ ผู้ใช้";
+     text::rewrite_block(&mut doc, 0, 0, Some(draft), &style).unwrap();
+     let mut doc = reopen(&doc);
+@@ -15859,10 +15867,14 @@ fn explicit_builtin_thai_replaces_an_unavailable_source_without_installing_a_fon
+     };
+     text::rewrite_block(&mut selected, 0, 0, Some("Ab"), &style).unwrap();
+     let lines = text::text_lines(&reopen(&selected), 0).unwrap();
+-    assert!(lines.iter().any(|l| l.text == "A" && l.base_font.contains("NotoSansThai")));
++    assert!(lines.iter().any(|l| l.text == "A" && l.base_font.contains(&thai_test_family())));
+     assert!(lines.iter().any(|l| l.text == "b" && l.base_font == "Helvetica"));
+ }
+ 
++fn thai_test_family() -> String {
++    pdfcraft_fonts::document_thai_font().unwrap().family.replace(' ', "")
++}
++
+ #[test]
+ fn existing_thai_subset_uses_shaped_matching_face_without_embedding_variable_font() {
+     // The matching full face is the optional craft-fonts input; CI builds with it.
+@@ -15878,7 +15890,7 @@ fn existing_thai_subset_uses_shaped_matching_face_without_embedding_variable_fon
+     let cmap =
+         doc.add(Object::Stream(Stream::flate(Dict::new(), b"1 begincodespacerange <00> <FF> endcodespacerange 1 beginbfchar <41> <0E19> endbfchar")));
+     doc.update_dict(pdfcraft_cos::ObjRef::new(5, 0), |f| {
+-        f.set(b"BaseFont".to_vec(), Object::name("ABCDEF+NotoSansThai-Regular"));
++        f.set(b"BaseFont".to_vec(), Object::name(&format!("ABCDEF+{}-Regular", thai_test_family())));
+         f.set(b"ToUnicode".to_vec(), Object::Ref(cmap));
+     })
+     .unwrap();
+@@ -15916,7 +15928,7 @@ fn a_bold_thai_subset_is_not_completed_with_the_regular_bundled_face() {
+     let mut descriptor = Dict::new();
+     descriptor.set(b"FontWeight".to_vec(), Object::Int(700));
+     doc.update_dict(pdfcraft_cos::ObjRef::new(5, 0), |f| {
+-        f.set(b"BaseFont".to_vec(), Object::name("ABCDEF+NotoSansThai"));
++        f.set(b"BaseFont".to_vec(), Object::name(&format!("ABCDEF+{}", thai_test_family())));
+         f.set(b"ToUnicode".to_vec(), Object::Ref(cmap));
+         f.set(b"FontDescriptor".to_vec(), Object::Dict(descriptor));
+     })
+@@ -15943,12 +15955,12 @@ fn a_complete_program_in_another_style_does_not_keep_the_bundled_thai_face_out()
+     let cmap =
+         doc.add(Object::Stream(Stream::flate(Dict::new(), b"1 begincodespacerange <00> <FF> endcodespacerange 1 beginbfchar <41> <0E19> endbfchar")));
+     doc.update_dict(pdfcraft_cos::ObjRef::new(5, 0), |f| {
+-        f.set(b"BaseFont".to_vec(), Object::name("ABCDEF+NotoSansThai"));
++        f.set(b"BaseFont".to_vec(), Object::name(&format!("ABCDEF+{}", thai_test_family())));
+         f.set(b"ToUnicode".to_vec(), Object::Ref(cmap));
+     })
+     .unwrap();
+     let complete = with_legacy_thai_cmap(include_bytes!("../../../assets/fonts/Inter-Regular.ttf").to_vec());
+-    let mut bold = legacy_thai_font(&mut doc, "NotoSansThai", &complete, LEGACY_THAI_UNICODE);
++    let mut bold = legacy_thai_font(&mut doc, &thai_test_family(), &complete, LEGACY_THAI_UNICODE);
+     let Some(Object::Array(mut descendants)) = bold.get(b"DescendantFonts").cloned() else { panic!("fixture") };
+     let Some(Object::Dict(descendant)) = descendants.first_mut() else { panic!("fixture") };
+     let Some(Object::Dict(mut descriptor)) = descendant.get(b"FontDescriptor").cloned() else { panic!("fixture") };
+@@ -17020,7 +17032,7 @@ fn thai_paragraphs_break_the_row_on_unicode_row_breaks() {
+             b"1 begincodespacerange <00> <FF> endcodespacerange 1 beginbfchar <41> <0E19> endbfchar",
+         )));
+         doc.update_dict(pdfcraft_cos::ObjRef::new(5, 0), |f| {
+-            f.set(b"BaseFont".to_vec(), Object::name("ABCDEF+NotoSansThai-Regular"));
++            f.set(b"BaseFont".to_vec(), Object::name(&format!("ABCDEF+{}-Regular", thai_test_family())));
+             f.set(b"ToUnicode".to_vec(), Object::Ref(cmap));
+         })
+         .unwrap();
+diff --git a/crates/edit/src/text_regions/styled.rs b/crates/edit/src/text_regions/styled.rs
+index ff475f4e2287169346f12ea31b2dbd2bff82795b..d42f52344cc5b4971397da41f6b5897fe120cb3d 100644
+--- a/crates/edit/src/text_regions/styled.rs
++++ b/crates/edit/src/text_regions/styled.rs
+@@ -184,12 +184,12 @@ impl CharacterPreparation<'_> {
+                         "the bundled Thai font ({thai_choice}) is not in this build, which has no craft-fonts Thai face; load a complete Thai font or choose one the page lists"
+                     ))
+                 })?;
+-                if !covers_rows(face.bytes, span) {
+-                    let missing = span.chars().find(|&c| !row_break(c) && !pdfcraft_fonts::embedding::covers(face.bytes, c.encode_utf8(&mut [0; 4])));
+-                    return Err(EditError::Invalid(match missing {
+-                        Some(c) => format!("{} has no glyph for {c} (U+{:04X}); choose a font that covers the text", face.family, u32::from(c)),
+-                        None => format!("{} cannot show every character in this selection; choose a font that covers the text", face.family),
+-                    }));
++                if let Some(c) = span.chars().find(|&c| !row_break(c) && !pdfcraft_fonts::thai_has(c)) {
++                    return Err(EditError::Invalid(format!(
++                        "{} has no glyph for {c} (U+{:04X}); choose a font that covers the text",
++                        face.family,
++                        u32::from(c)
++                    )));
+                 }
+                 substituted = Some(face.family.to_owned());
+                 true
+@@ -1163,19 +1163,20 @@ fn matching_thai_outline(doc: &Document, fonts: &Dict, source: &TextLine, span:
+         .get(source.font.as_bytes())
+         .and_then(|f| doc.dict(f))
+         .map_or(FontStyle { bold: source.bold, italic: source.italic }, |f| FontStyle::of(doc, &f, &Metrics::from_dict(doc, &f)));
+-    if style.bold || style.italic {
+-        return false;
+-    }
+-    if !span.chars().any(|c| matches!(u32::from(c), 0x0e00..=0x0e7f))
+-        || !pdfcraft_fonts::embedding::matching_faces(&source.base_font).iter().any(|f| std::ptr::eq(*f, face))
+-        || !covers_rows(face.bytes, span)
++    // A discovered face can complete the same family in the outline path.
++    // Keep the separate allowlist for embedding full font programs unchanged.
++    let family = pdfcraft_fonts::embedding::face_key(&source.base_font);
++    if style.bold
++        || style.italic
++        || !face.style.eq_ignore_ascii_case("Regular")
++        || family.is_empty()
++        || (family != pdfcraft_fonts::embedding::face_key(face.family) && family != pdfcraft_fonts::embedding::face_key(&face.name()))
++        || !span.chars().any(pdfcraft_fonts::shaped_text::is_thai)
++        || !span.chars().filter(|c| !row_break(*c)).all(pdfcraft_fonts::thai_has)
+     {
+         return false;
+     }
+-    // A registered complete matching program also completes the source subset.
+-    // Do not replace it with bundled outlines merely because the original resource is a subset.
+-    // Only one in the source's style does (`program_candidates`), so only that one counts here.
+-    let family = pdfcraft_fonts::embedding::face_key(&source.base_font);
++    // A complete matching source program in the same style still takes precedence.
+     !fonts.iter().filter_map(|(_, font)| doc.dict(font)).any(|font| {
+         let metrics = Metrics::from_dict(doc, &font);
+         pdfcraft_fonts::embedding::face_key(&metrics.base_font) == family
+diff --git a/crates/engine/src/document.rs b/crates/engine/src/document.rs
+index cc2df663cbd5257200b1a7dcf96a85a9c57fc6b2..76f7251f0456dea2965c0e8e96c9e89c2ac2b680 100644
+--- a/crates/engine/src/document.rs
++++ b/crates/engine/src/document.rs
+@@ -709,6 +709,12 @@ impl Document {
+         self.editor.as_ref().and_then(|e| pdfcraft_annot::props(&e.cos, page, index))
+     }
+ 
++    pub fn field_thai_font(&self, name: &str) -> Option<String> {
++        let e = self.editor.as_ref()?;
++        let f = self.form.iter().find(|f| f.name == name)?;
++        pdfcraft_forms::appearance::thai_font_name(&e.cos, f)
++    }
++
+     /// A form field's Appearance-tab look (borders, colours, font).
+     pub fn field_look(&self, name: &str) -> Option<pdfcraft_forms::Look> {
+         let e = self.editor.as_ref()?;
+diff --git a/crates/engine/src/edit.rs b/crates/engine/src/edit.rs
+index bd65f1fa5f99c9a5f0413acc67c7b37c6c20bb34..105cfa07155aa9e9036b8ad450dbda9e576176fb 100644
+--- a/crates/engine/src/edit.rs
++++ b/crates/engine/src/edit.rs
+@@ -170,6 +170,12 @@ pub enum Edit {
+     },
+     /// Add a comment (sticky note, highlight, shape, drawing, text box…).
+     AddAnnotation(NewAnnotation),
++    AddTextWithFont(NewAnnotation, String),
++    FontAnnotation {
++        page: usize,
++        index: usize,
++        font: String,
++    },
+     /// A custom stamp from a picture file (a PDF page or an image) on `page`. A zero-size
+     /// `rect` is a point: the stamp is centred there at its natural size (at most 200 pt).
+     /// Any other `rect` is a box: the picture is scaled to fit inside it, keeping its shape,
+diff --git a/crates/engine/src/edit/labels.rs b/crates/engine/src/edit/labels.rs
+index 829afea51671c1df42336c289664bdc91413c1d8..9d4ea0acc69d5d8a156eafeb5f3d5b06e68bbd79 100644
+--- a/crates/engine/src/edit/labels.rs
++++ b/crates/engine/src/edit/labels.rs
+@@ -227,7 +227,7 @@ impl Edit {
+                 pdfcraft_measure::Kind::Area => "Measure area",
+             }),
+             Edit::SetMeasurementScale { .. } => Label::of("Set measurement scale"),
+-            Edit::AddAnnotation(a) => Label::of(add_annotation(&a.shape)),
++            Edit::AddAnnotation(a) | Edit::AddTextWithFont(a, _) => Label::of(add_annotation(&a.shape)),
+             Edit::AddCustomStamp { .. } => Label::of("Add stamp"),
+             Edit::AddModel3d { .. } => Label::of("Add 3D model"),
+             Edit::DeleteAnnotation { .. } => Label::of("Delete comment"),
+@@ -257,6 +257,7 @@ impl Edit {
+             Edit::StyleAnnotation { .. }
+             | Edit::FillAnnotation { .. }
+             | Edit::PartOpacity { .. }
++            | Edit::FontAnnotation { .. }
+             | Edit::FontSizeAnnotation { .. }
+             | Edit::BorderColorAnnotation { .. }
+             | Edit::BorderShapeAnnotation { .. }
+diff --git a/crates/engine/src/edit/run.rs b/crates/engine/src/edit/run.rs
+index 8397e39655ee7e8ee4d6d2079d0dcf0716ea0672..2562eac2501a68c10fa4560b9f530ed1d194ca2e 100644
+--- a/crates/engine/src/edit/run.rs
++++ b/crates/engine/src/edit/run.rs
+@@ -50,7 +50,7 @@ pub(crate) fn check_permission(edit: &Edit, p: &pdfcraft_cos::Permissions) -> Re
+             }
+         }
+         Edit::AddMeasurement(_)
+-        | Edit::AddAnnotation(_)
++        | Edit::AddAnnotation(_) | Edit::AddTextWithFont(_,_)
+         | Edit::PasteComments { .. }
+         | Edit::AddCustomStamp { .. }
+         | Edit::AddModel3d { .. }
+@@ -69,7 +69,7 @@ pub(crate) fn check_permission(edit: &Edit, p: &pdfcraft_cos::Permissions) -> Re
+         | Edit::StyleAnnotation { .. }
+         | Edit::FillAnnotation { .. }
+         | Edit::PartOpacity { .. }
+-        | Edit::FontSizeAnnotation { .. }
++        | Edit::FontAnnotation { .. } | Edit::FontSizeAnnotation { .. }
+         | Edit::BorderColorAnnotation { .. }
+         | Edit::BorderShapeAnnotation { .. }
+         | Edit::SetAnnotationInfo { .. }
+@@ -639,6 +639,10 @@ pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut E
+             measure::add(doc, m, &cx.meta())?;
+         }
+         Edit::SetMeasurementScale { page, bbox, name, scale } => measure::set_scale(doc, *page, *bbox, name, scale)?,
++        Edit::AddTextWithFont(a, font) => {
++            pdfcraft_annot::add_text_with_font(doc, a, font, &cx.meta())?;
++        }
++        Edit::FontAnnotation { page, index, font } => pdfcraft_annot::set_font(doc, *page, *index, font, &cx.meta())?,
+         Edit::AddAnnotation(a) => {
+             pdfcraft_annot::add_annotation(doc, a, &cx.meta())?;
+         }
+diff --git a/crates/engine/src/history.rs b/crates/engine/src/history.rs
+index 7df69f0ac088ae44992b7b0751dc9f3d3d0047fd..dbdee32ba417339f37399c5e6ac73f425b667151 100644
+--- a/crates/engine/src/history.rs
++++ b/crates/engine/src/history.rs
+@@ -57,7 +57,7 @@ pub(crate) fn scope_of(edit: &Edit) -> Scope {
+         // A file attachment also changes the Attachments list.
+         Edit::AddAnnotation(a) if matches!(a.shape, Shape::Attachment { .. }) => Scope::Full,
+         Edit::AddMeasurement(_)
+-        | Edit::AddAnnotation(_)
++        | Edit::AddAnnotation(_) | Edit::AddTextWithFont(_,_)
+         | Edit::PasteComments { .. }
+         | Edit::AddCustomStamp { .. }
+         | Edit::AddModel3d { .. }
+@@ -76,7 +76,7 @@ pub(crate) fn scope_of(edit: &Edit) -> Scope {
+         | Edit::StyleAnnotation { .. }
+         | Edit::FillAnnotation { .. }
+         | Edit::PartOpacity { .. }
+-        | Edit::FontSizeAnnotation { .. }
++        | Edit::FontAnnotation { .. } | Edit::FontSizeAnnotation { .. }
+         | Edit::BorderColorAnnotation { .. }
+         | Edit::BorderShapeAnnotation { .. }
+         | Edit::SetAnnotationInfo { .. } => Scope::Comments,
+diff --git a/crates/engine/src/tests.rs b/crates/engine/src/tests.rs
+index 20e882d911dce3d19848a4a8cea4b8e405f0070e..f11ccd0c6abf87a863eadaa28a4805a2aef3cf8d 100644
+--- a/crates/engine/src/tests.rs
++++ b/crates/engine/src/tests.rs
+@@ -16268,3 +16268,20 @@ fn inline_conversions_refuse_office_documents_without_running_libreoffice() {
+     assert_eq!(s.convert_to_pdf_inline("notes.txt", &Arc::new(b"hello".to_vec())).unwrap().0, SourceKind::Text);
+     assert!(s.as_pdf_inline("scan.jpg", &Arc::new(jpeg_bytes())).unwrap().starts_with(b"%PDF-"));
+ }
++
++#[test]
++fn free_text_font_has_its_own_undo_step() {
++    let (mut session, id) = session_with(1);
++    let shape = Shape::Typewriter { rect: [40., 40., 180., 80.], font_size: 17. };
++    let text = NewAnnotation { page: 0, style: Style::default_for(&shape), shape, contents: "Order 123".into(), author: "Test".into() };
++    session.apply(id, Edit::AddTextWithFont(text, "Courier".into())).unwrap();
++    let before = session.get(id).unwrap().bytes.clone();
++    session.apply(id, Edit::FontAnnotation { page: 0, index: 0, font: "Times".into() }).unwrap();
++    let after = session.get(id).unwrap().comment_props(0, 0).unwrap();
++    assert_eq!(after.font.as_deref(), Some("Times"));
++    assert_eq!(after.font_size, Some(17.));
++    session.undo(id).unwrap();
++    assert_eq!(session.get(id).unwrap().bytes, before);
++    session.redo(id).unwrap();
++    assert_eq!(session.get(id).unwrap().comment_props(0, 0).unwrap().font, after.font);
++}
+diff --git a/crates/fonts/src/craft.rs b/crates/fonts/src/craft.rs
+index 524f8a877d02bf1f00464d315fd064c077f3e166..155d4c3a1305bbd85fa4500a23528f51c16804e2 100644
+--- a/crates/fonts/src/craft.rs
++++ b/crates/fonts/src/craft.rs
+@@ -107,12 +107,6 @@ fn with_loaded_thai_cache_read<R>(f: impl FnOnce(&std::collections::HashMap<std:
+     lock.as_ref().map(f)
+ }
+ 
+-fn with_loaded_thai_cache_write(f: impl FnOnce(&mut std::collections::HashMap<std::path::PathBuf, &'static CraftFont>)) {
+-    let mut lock = LOADED_THAI_CACHE.write().unwrap_or_else(|e| e.into_inner());
+-    let map = lock.get_or_insert_with(std::collections::HashMap::new);
+-    f(map);
+-}
+-
+ fn get_discovered_thai_fonts() -> Option<Vec<ThaiFontEntry>> {
+     DISCOVERED_THAI_FONTS.read().unwrap_or_else(|e| e.into_inner()).clone()
+ }
+@@ -208,10 +202,44 @@ pub fn font_directories() -> Vec<std::path::PathBuf> {
+ }
+ 
+ fn thai_face(bytes: &[u8]) -> Option<(u32, skrifa::FontRef<'_>)> {
+-    (0..16).find_map(|index| {
+-        let face = skrifa::FontRef::from_index(bytes, index).ok()?;
+-        face.charmap().map('ก').map(|_| (index, face))
+-    })
++    (0..16)
++        .map_while(|index| skrifa::FontRef::from_index(bytes, index).ok().map(|face| (index, face)))
++        .filter(|(_, face)| face.charmap().map('ก').is_some())
++        .max_by_key(|(index, face)| {
++            let regular = face.localized_strings(skrifa::string::StringId::SUBFAMILY_NAME).any(|v| v.to_string().eq_ignore_ascii_case("Regular"));
++            (complete_thai_face(face), regular, std::cmp::Reverse(*index))
++        })
++}
++
++fn complete_thai_face(face: &skrifa::FontRef<'_>) -> bool {
++    use skrifa::MetadataProvider as _;
++    let map = face.charmap();
++    "กขฎญฏฐปฟอำิีึืุูเแ่้๊๋์ 0123456789๐๑๒๓๔๕๖๗๘๙".chars().all(|c| map.map(c).is_some())
++}
++
++/// Resolve a saved display name only against locally discovered fonts. A PDF never supplies a path.
++pub fn thai_font_named(name: &str) -> Option<&'static CraftFont> {
++    if let Some(face) = CRAFT_FONTS.iter().find(|f| f.has_script("Thai") && format!("{} {}", f.family, f.style) == name) {
++        return Some(face);
++    }
++    let entry = available_thai_fonts().into_iter().find(|e| e.name == name)?;
++    load_entry(&entry).ok()
++}
++
++thread_local! {
++    static LOCAL_FACE: std::cell::Cell<Option<&'static CraftFont>> = const { std::cell::Cell::new(None) };
++}
++
++/// Scope the font to one layout or appearance, including nested operations and unwinding.
++pub fn with_thai_face<T>(face: &'static CraftFont, draw: impl FnOnce() -> T) -> T {
++    struct Restore(Option<&'static CraftFont>);
++    impl Drop for Restore {
++        fn drop(&mut self) {
++            LOCAL_FACE.set(self.0);
++        }
++    }
++    let _restore = Restore(LOCAL_FACE.replace(Some(face)));
++    draw()
+ }
+ 
+ /// Inspect font bytes and extract family name, style, and whether Thai script ('\u{0E01}') is covered.
+@@ -228,20 +256,7 @@ fn inspect_font_metadata(bytes: &[u8]) -> Option<(String, String, bool)> {
+     let family = get_name(skrifa::string::StringId::FAMILY_NAME).unwrap_or_else(|| "Thai Font".into());
+     let style = get_name(skrifa::string::StringId::SUBFAMILY_NAME).unwrap_or_else(|| "Regular".into());
+ 
+-    let mut has_thai = f.charmap().map('\u{0E01}').is_some();
+-    if !has_thai {
+-        for idx in 1..16 {
+-            if let Ok(sub) = skrifa::FontRef::from_index(bytes, idx) {
+-                if sub.charmap().map('\u{0E01}').is_some() {
+-                    has_thai = true;
+-                    break;
+-                }
+-            } else {
+-                break;
+-            }
+-        }
+-    }
+-    Some((family, style, has_thai))
++    Some((family, style, true))
+ }
+ 
+ fn scan_dir_recursive(dir: &std::path::Path, depth: usize, entries: &mut Vec<ThaiFontEntry>) {
+@@ -298,16 +313,16 @@ fn scan_thai_fonts_from_dirs() -> Vec<ThaiFontEntry> {
+         scan_dir_recursive(&dir, 0, &mut entries);
+     }
+ 
+-    // Sort entries:
+-    // 1. Sarabun Regular (bundled default font)
+-    // 2. TlwgTypewriter.ttf (TLWG Typewriter monospace)
+-    // 3. Other monospace styles
+-    // 4. Alphabetical by family, then style (Regular before Bold/Italic)
+     entries.sort_by(|a, b| {
+-        let a_is_sarabun = a.family.eq_ignore_ascii_case("Sarabun") && a.style.eq_ignore_ascii_case("Regular");
+-        let b_is_sarabun = b.family.eq_ignore_ascii_case("Sarabun") && b.style.eq_ignore_ascii_case("Regular");
+-        if a_is_sarabun != b_is_sarabun {
+-            return b_is_sarabun.cmp(&a_is_sarabun);
++        let preferred = |e: &ThaiFontEntry| match e.family.as_str() {
++            "TH Sarabun New" if e.style.eq_ignore_ascii_case("Regular") => 0,
++            "Sarabun" if e.style.eq_ignore_ascii_case("Regular") => 1,
++            "Noto Sans Thai" if e.style.eq_ignore_ascii_case("Regular") => 2,
++            _ => 3,
++        };
++        let priority = preferred(a).cmp(&preferred(b));
++        if !priority.is_eq() {
++            return priority;
+         }
+         let a_is_default = a.file_name.eq_ignore_ascii_case("TlwgTypewriter.ttf");
+         let b_is_default = b.file_name.eq_ignore_ascii_case("TlwgTypewriter.ttf");
+@@ -341,7 +356,7 @@ fn scan_thai_fonts_from_dirs() -> Vec<ThaiFontEntry> {
+ }
+ 
+ /// Scan all font directories for Thai `.ttf` and `.otf` fonts and return a list of available entries.
+-/// Results are sorted with `Sarabun-Regular.ttf` as the default first option, followed by `TlwgTypewriter.ttf`.
++/// Results are sorted with TH Sarabun New Regular first, followed by Sarabun and Noto Sans Thai.
+ pub fn available_thai_fonts() -> Vec<ThaiFontEntry> {
+     if let Some(cached) = get_discovered_thai_fonts() {
+         return cached;
+@@ -366,28 +381,59 @@ pub fn load_custom_thai_font_named(bytes: Vec<u8>, family: String, style: String
+         return Err(crate::GlyphError::NoFont);
+     }
+     let (index, _) = thai_face(&bytes).ok_or(crate::GlyphError::Missing)?;
++    // EmbeddedFace exposes static slices. Intern identical programs and bound their total lifetime cost.
++    static POOL: std::sync::Mutex<Vec<&'static CraftFont>> = std::sync::Mutex::new(Vec::new());
++    let mut pool = POOL.lock().unwrap_or_else(|e| e.into_inner());
++    if let Some(f) = pool.iter().find(|f| f.family == family && f.style == style && f.bytes == bytes) {
++        return Ok(f);
++    }
++    if pool.len() >= 128 || family.len() > 512 || style.len() > 512 || pool.iter().map(|f| f.bytes.len()).sum::<usize>() + bytes.len() > (128 << 20) {
++        return Err(crate::GlyphError::TooComplex);
++    }
+     let family_str = Box::leak(family.into_boxed_str()) as &'static str;
+     let style_str = Box::leak(style.into_boxed_str()) as &'static str;
+     let leaked_bytes = Box::leak(bytes.into_boxed_slice());
+     let font = Box::leak(Box::new(EmbeddedFace { family: family_str, style: style_str, scripts: &["Thai"], index, bytes: leaked_bytes, role: None }));
++    pool.push(font);
+     Ok(font)
+ }
+ 
+-/// Set the active Thai font using a `ThaiFontEntry`.
+-pub fn set_active_thai_font_entry(entry: &ThaiFontEntry) -> Result<&'static CraftFont, crate::GlyphError> {
+-    if let Some(Some(font)) = with_loaded_thai_cache_read(|map| map.get(&entry.path).copied()) {
+-        set_active_thai_font(Some(font));
+-        set_active_thai_entry(Some(entry.clone()));
+-        crate::shaping::invalidate_thai_cache();
+-        return Ok(font);
++fn read_font(path: &std::path::Path) -> Result<Vec<u8>, crate::GlyphError> {
++    use std::io::Read;
++    let file = std::fs::File::open(path).map_err(|_| crate::GlyphError::NoFont)?;
++    if !file.metadata().is_ok_and(|m| m.is_file() && m.len() <= 64 << 20) {
++        return Err(crate::GlyphError::NoFont);
++    }
++    let mut bytes = Vec::new();
++    file.take((64 << 20) + 1).read_to_end(&mut bytes).map_err(|_| crate::GlyphError::NoFont)?;
++    if bytes.len() > 64 << 20 {
++        return Err(crate::GlyphError::NoFont);
+     }
++    Ok(bytes)
++}
+ 
+-    let bytes = std::fs::read(&entry.path).map_err(|_| crate::GlyphError::NoFont)?;
++fn load_entry(entry: &ThaiFontEntry) -> Result<&'static CraftFont, crate::GlyphError> {
++    let path = entry.path.canonicalize().map_err(|_| crate::GlyphError::NoFont)?;
++    if let Some(Some(font)) = with_loaded_thai_cache_read(|map| map.get(&path).copied()) {
++        return Ok(font);
++    }
++    let bytes = read_font(&path)?;
++    let mut guard = LOADED_THAI_CACHE.write().unwrap_or_else(|e| e.into_inner());
++    let map = guard.get_or_insert_with(std::collections::HashMap::new);
++    if let Some(font) = map.get(&path) {
++        return Ok(font);
++    }
++    if map.len() >= 128 {
++        return Err(crate::GlyphError::TooComplex);
++    }
+     let font = load_custom_thai_font_named(bytes, entry.family.clone(), entry.style.clone())?;
++    map.insert(path, font);
++    Ok(font)
++}
+ 
+-    with_loaded_thai_cache_write(|map| {
+-        map.insert(entry.path.clone(), font);
+-    });
++/// Set the active Thai font using a `ThaiFontEntry`.
++pub fn set_active_thai_font_entry(entry: &ThaiFontEntry) -> Result<&'static CraftFont, crate::GlyphError> {
++    let font = load_entry(entry)?;
+     set_active_thai_font(Some(font));
+     set_active_thai_entry(Some(entry.clone()));
+     crate::shaping::invalidate_thai_cache();
+@@ -417,7 +463,7 @@ pub fn set_active_thai_font_by_path(path: impl AsRef<std::path::Path>) -> Result
+     if let Some(entry) = list.iter().find(|e| e.path == path_ref) {
+         return set_active_thai_font_entry(entry);
+     }
+-    let bytes = std::fs::read(path_ref).map_err(|_| crate::GlyphError::NoFont)?;
++    let bytes = read_font(path_ref)?;
+     let (family, style, has_thai) = inspect_font_metadata(&bytes).ok_or(crate::GlyphError::NoFont)?;
+     if !has_thai {
+         return Err(crate::GlyphError::Missing);
+@@ -509,22 +555,35 @@ fn auto_init_thai_font() -> Option<&'static CraftFont> {
+     // 2. Discover available fonts from font directories
+     let list = available_thai_fonts();
+ 
+-    // Default to Sarabun (OFL-1.1 bundled font)
+-    if let Some(entry) = list.iter().find(|e| e.family.eq_ignore_ascii_case("Sarabun") && e.style.eq_ignore_ascii_case("Regular"))
+-        && let Ok(font) = set_active_thai_font_entry(entry)
++    // TH Sarabun New uses legacy shaping on some systems. Do not require GPOS
++    // for that known face. Preserve a directory override even in a packaged build.
++    if let Some(entry) = list.first().filter(|e| e.family == "TH Sarabun New" && e.style.eq_ignore_ascii_case("Regular"))
++        && let Ok(font) = load_entry(entry)
++        && thai_face(font.bytes).is_some_and(|(_, face)| complete_thai_face(&face))
++        && set_active_thai_font_entry(entry).is_ok()
+     {
+         return Some(font);
+     }
+-
+-    // Next try TlwgTypewriter.ttf as monospace option
+-    if let Some(entry) = list.iter().find(|e| e.file_name.eq_ignore_ascii_case("TlwgTypewriter.ttf"))
+-        && let Ok(font) = set_active_thai_font_entry(entry)
++    if ["PDFCRAFT_FONTS_DIR", "PDFCRAFT_THAI_FONTS_DIR"].iter().all(|key| std::env::var_os(key).is_none())
++        && let Some(font) = CRAFT_FONTS.iter().find(|f| f.has_script("Thai"))
+     {
+         return Some(font);
+     }
+-
+-    // Next try any TlwgTypewriter
+-    if let Some(entry) = list.iter().find(|e| e.family.eq_ignore_ascii_case("TlwgTypewriter") || e.family.eq_ignore_ascii_case("Tlwg Typewriter"))
++    // Prefer complete faces with OpenType mark positioning.
++    let mut fallback = None;
++    for entry in &list {
++        let Ok(bytes) = read_font(&entry.path) else { continue };
++        let Some((_, face)) = thai_face(&bytes) else { continue };
++        if complete_thai_face(&face) {
++            fallback.get_or_insert(entry);
++            if crate::source_shaping::positions_thai_marks(&face)
++                && let Ok(font) = set_active_thai_font_entry(entry)
++            {
++                return Some(font);
++            }
++        }
++    }
++    if let Some(entry) = fallback
+         && let Ok(font) = set_active_thai_font_entry(entry)
+     {
+         return Some(font);
+@@ -647,9 +706,13 @@ pub fn ui_thai_fonts() -> Vec<&'static CraftFont> {
+ }
+ 
+ pub fn document_thai_font() -> Option<&'static CraftFont> {
++    if let Some(f) = LOCAL_FACE.get() {
++        return Some(f);
++    }
+     if let Some(f) = get_active_thai_font() {
+         return Some(f);
+     }
++    #[cfg(target_arch = "wasm32")]
+     if let Some(f) = CRAFT_FONTS.iter().find(|f| f.has_script("Thai")) {
+         return Some(f);
+     }
+@@ -667,6 +730,9 @@ pub fn document_thai_font() -> Option<&'static CraftFont> {
+             return None;
+         }
+         if let Some(f) = auto_init_thai_font() {
++            if get_active_thai_font().is_none() {
++                set_active_thai_font(Some(f));
++            }
+             return Some(f);
+         }
+         THAI_DISCOVERY_ATTEMPTED.store(true, std::sync::atomic::Ordering::Relaxed);
+@@ -1014,6 +1080,28 @@ mod tests {
+         assert_eq!(document_japanese_font().map(|f| f.family), Some("Shippori Mincho"));
+     }
+ 
++    #[test]
++    fn default_thai_face_shapes_mixed_numbers_and_restores_scopes() {
++        let _guard = THAI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
++        let Some(font) = document_thai_font() else {
++            assert!(crate::shape_thai("น้ำ").is_err());
++            return;
++        };
++        if let Ok(expected) = std::env::var("PDFCRAFT_TEST_EXPECT_FAMILY") {
++            assert_eq!(font.family, expected);
++        }
++        let text = "ระดับ 9 ๙ น้ำ";
++        let before = crate::shape_thai(text).unwrap();
++        let other = load_custom_thai_font_named(font.bytes.to_vec(), "Scope".into(), "Regular".into()).unwrap();
++        assert!(std::ptr::eq(other, load_custom_thai_font_named(font.bytes.to_vec(), "Scope".into(), "Regular".into()).unwrap()));
++        with_thai_face(other, || {
++            assert!(std::ptr::eq(document_thai_font().unwrap(), other));
++            assert_eq!(before, crate::shape_thai(text).unwrap());
++        });
++        assert!(std::ptr::eq(document_thai_font().unwrap(), font));
++        assert_eq!(before, crate::shape_thai(text).unwrap());
++    }
++
+     #[test]
+     fn thai_font_discovery_and_registration() {
+         let _guard = THAI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+diff --git a/crates/fonts/src/lib.rs b/crates/fonts/src/lib.rs
+index de28990c8e15bf50064b1115480190870039b949..c9697a153495d2c34b0c3e633f999d593e995273 100644
+--- a/crates/fonts/src/lib.rs
++++ b/crates/fonts/src/lib.rs
+@@ -25,8 +25,8 @@ pub use craft::{
+     bundled_tlwg_typewriter_font, clear_active_thai_font, document_arabic_font, document_devanagari_font, document_hebrew_font,
+     document_japanese_font, document_japanese_font_for_style, document_japanese_fonts_for_style, document_latin_fonts, document_thai_font,
+     font_directories, load_custom_thai_font, load_custom_thai_font_named, register_custom_thai_font, rescan_thai_fonts, set_active_thai_font_by_name,
+-    set_active_thai_font_by_path, set_active_thai_font_entry, ui_arabic_fonts, ui_chinese_fonts, ui_cjk_fonts, ui_devanagari_fonts, ui_hebrew_fonts,
+-    ui_japanese_fonts, ui_telugu_fonts, ui_thai_fonts,
++    set_active_thai_font_by_path, set_active_thai_font_entry, thai_font_named, ui_arabic_fonts, ui_chinese_fonts, ui_cjk_fonts, ui_devanagari_fonts,
++    ui_hebrew_fonts, ui_japanese_fonts, ui_telugu_fonts, ui_thai_fonts, with_thai_face,
+ };
+ pub use craft_pdf::fonts::{
+     Std14, Std14Match, UnicodeCMap, encodings, first_non_win_ansi, fits_win_ansi, win_ansi, win_ansi_byte, win_ansi_char, win_ansi_encodable,
+diff --git a/crates/fonts/src/shaped_text.rs b/crates/fonts/src/shaped_text.rs
+index 14c236828eb7c6fe9ea182d86345e9345a2c9133..50542bc88ca7d9cb6eba2d3ebf914659240a1071 100644
+--- a/crates/fonts/src/shaped_text.rs
++++ b/crates/fonts/src/shaped_text.rs
+@@ -655,10 +655,26 @@ mod tests {
+         }
+         assert_eq!((first_undrawable("ชื่อ: น้ำ\nOK"), thai_refusal("ชื่อ: น้ำ")), (None, None));
+         assert_eq!(first_undrawable("น้ำ ☃"), Some('☃'));
+-        // Stacked marks reach above the em box's 0.9, a descender below its 0.3.
+-        let [_, top] = thai_reach("น้ำ").unwrap();
+-        let [bottom, _] = thai_reach("ฎู").unwrap();
+-        assert!(top > 0.95 && bottom < -0.35, "{top} {bottom}");
++        // Test the actual face against its own base ink. TH Sarabun New has a
++        // smaller design than the tall reference used for the clipping regression.
++        assert!(thai_reach("น้ำ").unwrap()[1] > thai_reach("น").unwrap()[1]);
++        assert!(thai_reach("ฎู").unwrap()[0] < thai_reach("ฎ").unwrap()[0]);
++        let tall = crate::document_thai_font().unwrap();
++        let tall = if tall.family == "TH Sarabun New" {
++            crate::CRAFT_FONTS
++                .iter()
++                .filter(|f| f.has_script("Thai"))
++                .chain(crate::available_thai_fonts().into_iter().filter_map(|e| crate::thai_font_named(&e.name)))
++                .find(|f| matches!(f.family, "Noto Sans Thai" | "Sukhumvit Set" | "Thonburi"))
++                .expect("overhang test needs a tall Thai reference face")
++        } else {
++            tall
++        };
++        crate::with_thai_face(tall, || {
++            let [_, top] = thai_reach("น้ำ").unwrap();
++            let [bottom, _] = thai_reach("ฎู").unwrap();
++            assert!(top > 0.95 && bottom < -0.35, "{top} {bottom}");
++        });
+         let pieces = thai_pieces("ชื่อ: บุญฤทธิ์ 12").unwrap();
+         assert!(
+             matches!(&pieces[..], [Piece::Shaped(_), Piece::Latin(a), Piece::Shaped(_), Piece::Latin(b), Piece::Shaped(_)] if a == ": " && b == " ")
+diff --git a/crates/fonts/src/shaping.rs b/crates/fonts/src/shaping.rs
+index 84ed70158ddd10e535d9b1c1d15adf760206db5e..170f750e9e938be8e995f8501fd6198999befe09 100644
+--- a/crates/fonts/src/shaping.rs
++++ b/crates/fonts/src/shaping.rs
+@@ -47,25 +47,23 @@ impl ShapedScript {
+ 
+ static FACE: OnceLock<Option<std::sync::Arc<(FontRef<'static>, ShaperData)>>> = OnceLock::new();
+ static HEBREW: OnceLock<Option<std::sync::Arc<(FontRef<'static>, ShaperData)>>> = OnceLock::new();
+-static THAI: std::sync::RwLock<Option<std::sync::Arc<(FontRef<'static>, ShaperData)>>> = std::sync::RwLock::new(None);
+ static LATIN: OnceLock<Option<std::sync::Arc<(FontRef<'static>, ShaperData)>>> = OnceLock::new();
+-static THAI_SCALE: std::sync::RwLock<Option<f64>> = std::sync::RwLock::new(None);
+-
+-/// Invalidate the cached Thai shaper data when a new custom Thai font is registered or loaded.
++type ThaiData = std::sync::Arc<(FontRef<'static>, ShaperData)>;
++thread_local! {
++    static THAI: std::cell::RefCell<Option<(&'static crate::CraftFont, ThaiData)>>=const{std::cell::RefCell::new(None)};
++    static THAI_SCALE: std::cell::Cell<Option<(&'static crate::CraftFont,f64)>>=const{std::cell::Cell::new(None)};
++}
+ pub fn invalidate_thai_cache() {
+-    if let Ok(mut lock) = THAI.write() {
+-        *lock = None;
+-    }
+-    if let Ok(mut lock) = THAI_SCALE.write() {
+-        *lock = None;
+-    }
++    THAI.set(None);
++    THAI_SCALE.set(None);
+ }
+ 
+ /// The scale factor applied to Arabic numerals ('0'..='9') in Thai text so that their rendered
+ /// height matches the Thai base consonant height (such as 'ก').
+ pub fn thai_digit_scale() -> f64 {
+-    if let Ok(lock) = THAI_SCALE.read()
+-        && let Some(scale) = *lock
++    let Some(asset) = crate::document_thai_font() else { return 1.0 };
++    if let Some((f, scale)) = THAI_SCALE.get()
++        && std::ptr::eq(f, asset)
+     {
+         return scale;
+     }
+@@ -95,9 +93,7 @@ pub fn thai_digit_scale() -> f64 {
+ 
+     let scale = if digit_top > thai_top && thai_top > 0.0 { (thai_top / digit_top).clamp(0.4, 1.0) } else { 1.0 };
+ 
+-    if let Ok(mut lock) = THAI_SCALE.write() {
+-        *lock = Some(scale);
+-    }
++    THAI_SCALE.set(Some((asset, scale)));
+     scale
+ }
+ 
+@@ -125,23 +121,14 @@ fn face(script: ShapedScript) -> Option<std::sync::Arc<(FontRef<'static>, Shaper
+             })
+             .clone(),
+         ShapedScript::Thai => {
+-            if let Ok(lock) = THAI.read()
+-                && let Some(cached) = lock.as_ref()
+-            {
+-                return Some(cached.clone());
++            let asset = script.font()?;
++            if let Some(data) = THAI.with_borrow(|v| v.as_ref().filter(|(f, _)| std::ptr::eq(*f, asset)).map(|(_, d)| d.clone())) {
++                return Some(data);
+             }
+-            let font_asset = script.font()?;
+-            let font = (0..16)
+-                .find_map(|idx| {
+-                    let f = FontRef::from_index(font_asset.bytes, idx).ok()?;
+-                    f.charmap().map('\u{0E01}').map(|_| f)
+-                })
+-                .or_else(|| FontRef::new(font_asset.bytes).ok())?;
++            let font = FontRef::from_index(asset.bytes, asset.index).ok()?;
+             let data = ShaperData::new(&font);
+             let arc = std::sync::Arc::new((font, data));
+-            if let Ok(mut lock) = THAI.write() {
+-                *lock = Some(arc.clone());
+-            }
++            THAI.set(Some((asset, arc.clone())));
+             Some(arc)
+         }
+     }
+diff --git a/crates/fonts/src/source_shaping.rs b/crates/fonts/src/source_shaping.rs
+index 71e682e66a96805827354e58a992b4bd175af630..77f93c534b6b93ca465a26eaff6f78dcc1e5c8c1 100644
+--- a/crates/fonts/src/source_shaping.rs
++++ b/crates/fonts/src/source_shaping.rs
+@@ -34,7 +34,7 @@ pub fn has_thai_layout(bytes: &[u8]) -> bool {
+ /// `latn` (`ScriptList::select`); then, given no language, a language system tagged `dflt`,
+ /// else the script's default one. Marks under a script or language it doesn't select don't
+ /// count, nor does a GPOS with only kerning.
+-fn positions_thai_marks(face: &FontRef) -> bool {
++pub(crate) fn positions_thai_marks(face: &FontRef) -> bool {
+     use skrifa::Tag;
+     let Ok(gpos) = face.gpos() else { return false };
+     let (Ok(scripts), Ok(features)) = (gpos.script_list(), gpos.feature_list()) else { return false };
+@@ -234,7 +234,28 @@ mod tests {
+             eprintln!("skipping thai_positioning_does_not_require_optional_gsub: built without craft-fonts (set CRAFT_FONTS_DIR to run it)");
+             return;
+         };
++        // This experiment needs a GPOS source. A legacy face cannot lose GSUB and
++        // still demonstrate GPOS positioning. Check the refusal too, then use a GPOS face.
++        let face = if positions_thai_marks(&FontRef::from_index(face.bytes, face.index).unwrap()) {
++            face
++        } else {
++            assert!(!has_thai_layout(face.bytes));
++            crate::CRAFT_FONTS
++                .iter()
++                .filter(|f| f.has_script("Thai"))
++                .chain(crate::available_thai_fonts().into_iter().filter_map(|e| crate::thai_font_named(&e.name)))
++                .find(|f| FontRef::from_index(f.bytes, f.index).is_ok_and(|f| positions_thai_marks(&f)))
++                .expect("GPOS test needs a Thai OpenType face such as Noto Sans Thai alongside the legacy face")
++        };
+         let mut bytes = face.bytes.to_vec();
++        // A TTC table directory is relative to the selected face, its table offsets
++        // are absolute. Move just the directory to give this standalone test an SFNT.
++        if bytes.starts_with(b"ttcf") {
++            let slot = 12 + face.index as usize * 4;
++            let start = u32::from_be_bytes(bytes[slot..slot + 4].try_into().unwrap()) as usize;
++            let count = u16::from_be_bytes([bytes[start + 4], bytes[start + 5]]) as usize;
++            bytes.copy_within(start..start + 12 + count * 16, 0);
++        }
+         // Keep the actual GPOS anchors and outlines while removing optional substitutions.
+         // Table payloads stay at their original offsets; no font fixture is committed.
+         let count = u16::from_be_bytes([bytes[4], bytes[5]]) as usize;
+diff --git a/crates/forms/src/appearance.rs b/crates/forms/src/appearance.rs
+index 44c631a13160bfd1d915ee0b496d4bf3f63eb099..d3f037b38cb61893071f779fc30c9272aa33858f 100644
+--- a/crates/forms/src/appearance.rs
++++ b/crates/forms/src/appearance.rs
+@@ -784,10 +784,18 @@ fn draws(doc: &Document, f: &Field, wd: &Dict, text: &str) -> bool {
+ /// Why text field `f` can't take `text`: it has Thai that a widget's font can't hold and this
+ /// build can't draw (it has no Thai face, or the face lacks a character), which would come out
+ /// as `?`. `None` for text it can draw, and for a password field, which shows `*`.
++pub fn thai_font_name(doc: &Document, f: &Field) -> Option<String> {
++    doc.get(f.obj).as_dict()?.get(b"PCThaiFont")?.as_string().map(|s| s.to_text())
++}
++
+ pub(crate) fn thai_refusal(doc: &Document, f: &Field, text: &str) -> Option<String> {
+     if f.has(flags::PASSWORD) || !text.chars().any(shaped_text::is_thai) {
+         return None;
+     }
++    if let Some(name) = thai_font_name(doc, f) {
++        let Some(font) = pdfcraft_fonts::thai_font_named(&name) else { return Some("The selected Thai font is unavailable".into()) };
++        return pdfcraft_fonts::with_thai_face(font, || shaped_text::thai_refusal(text));
++    }
+     let held = |w: &Widget| {
+         let wd = doc.get(w.obj).as_dict().cloned().unwrap_or_default();
+         let da = parse_da(wd.get(b"DA").and_then(|o| doc.resolve(o).as_string().map(|s| s.to_text())).as_deref().unwrap_or(&f.da));
+@@ -798,6 +806,12 @@ pub(crate) fn thai_refusal(doc: &Document, f: &Field, text: &str) -> Option<Stri
+ 
+ /// [`field_appearance_drawn`], and whether the text drawn is cut off by the box.
+ fn field_appearance_fit(doc: &Document, f: &Field, w: &Widget, values: &[String], format: bool) -> (Stream, Option<char>, Option<Overflow>) {
++    let selected = thai_font_name(doc, f).and_then(|name| pdfcraft_fonts::thai_font_named(&name));
++    let draw = || draw_field(doc, f, w, values, format, selected.is_some());
++    if let Some(face) = selected { pdfcraft_fonts::with_thai_face(face, draw) } else { draw() }
++}
++
++fn draw_field(doc: &Document, f: &Field, w: &Widget, values: &[String], format: bool, custom_thai: bool) -> (Stream, Option<char>, Option<Overflow>) {
+     let wobj = doc.get(w.obj);
+     let wd = wobj.as_dict().cloned().unwrap_or_default();
+     // The Format event: what is shown, not what is stored.
+@@ -847,7 +861,7 @@ fn field_appearance_fit(doc: &Document, f: &Field, w: &Widget, values: &[String]
+     let thai = matches!(f.kind, FieldKind::Text | FieldKind::Combo)
+         && !f.is_comb()
+         && text.chars().any(shaped_text::is_thai)
+-        && !dr.as_ref().is_some_and(|(_, enc)| matches!(enc, FontText::Simple(_)) && can_show(enc, &text, false))
++        && (custom_thai || !dr.as_ref().is_some_and(|(_, enc)| matches!(enc, FontText::Simple(_)) && can_show(enc, &text, false)))
+         && shaped_text::thai_refusal(&text).is_none();
+     let latin_text: String = if thai { text.chars().filter(|c| !shaped_text::is_thai(*c)).collect() } else { text.clone() };
+     // Latin, Greek and Cyrillic the form's font can't hold, nor Helvetica, are drawn from the
+diff --git a/crates/forms/src/author.rs b/crates/forms/src/author.rs
+index f347909b587e979ad786a30efc8910bdcf81db8e..5573b490df69d71a39f153cc097b9b598c000c85 100644
+--- a/crates/forms/src/author.rs
++++ b/crates/forms/src/author.rs
+@@ -99,6 +99,8 @@ pub struct FieldProps {
+     pub export_value: Option<(usize, String)>,
+     /// Font size (0 = auto).
+     pub font_size: Option<f64>,
++    /// Thai face name for text and combo fields. Some(None) restores automatic selection.
++    pub thai_font: Option<Option<String>>,
+     /// Position: move or resize one widget (its index in [`Field::widgets`]) to a new rect in
+     /// user space.
+     pub rect: Option<(usize, [f64; 4])>,
+diff --git a/crates/forms/src/author/edit.rs b/crates/forms/src/author/edit.rs
+index b539bfc118578635f6ea965cd82e2bc757b59f17..3485855f1eeec92455c9dc3d360c76dde6d41c7d 100644
+--- a/crates/forms/src/author/edit.rs
++++ b/crates/forms/src/author/edit.rs
+@@ -137,6 +137,14 @@ fn set_props_target(doc: &mut Document, name: &str, object: Option<ObjRef>, prop
+     }
+     let all = fields(doc);
+     let f = all.iter().find(|f| f.name == name && object.is_none_or(|obj| f.obj == obj)).ok_or_else(|| FormError::NoSuchField(name.into()))?.clone();
++    if let Some(Some(face)) = &props.thai_font {
++        if !matches!(f.kind, FieldKind::Text | FieldKind::Combo) || f.is_comb() {
++            return invalid("Thai fonts require a text or combo field without comb spacing");
++        }
++        if pdfcraft_fonts::thai_font_named(face).is_none() {
++            return invalid("The selected Thai font is unavailable");
++        }
++    }
+     let export_options = props.export_value.as_ref().map(|(index, value)| button_export_options(&f, *index, value)).transpose()?;
+     if props.export_value.is_some() && props.options.is_some() {
+         return invalid("give export_value or options, not both");
+@@ -301,6 +309,13 @@ fn set_props_target(doc: &mut Document, name: &str, object: Option<ObjRef>, prop
+             }
+             None => {}
+         }
++        match &props.thai_font {
++            Some(Some(name)) => d.set(b"PCThaiFont".to_vec(), PdfString::text(name)),
++            Some(None) => {
++                d.remove(b"PCThaiFont");
++            }
++            None => {}
++        }
+         if props.font_size.is_some() || props.look.is_some() || props.appearance.is_some_and(|p| p.font.is_some() || p.text.is_some()) {
+             d.set(b"DA".to_vec(), PdfString::literal(new_da.clone().into_bytes()));
+         }
+diff --git a/crates/forms/src/tests.rs b/crates/forms/src/tests.rs
+index 4d859417a0a81ead7b87c73e36cc3d9c4971b91a..5dfabd7491ac899e167306383c9de3cc8b423e4c 100644
+--- a/crates/forms/src/tests.rs
++++ b/crates/forms/src/tests.rs
+@@ -7767,3 +7767,23 @@ fn page_scripts_are_the_pages_own_then_each_annotations_in_order() {
+     assert_eq!(got, [(None, "close()"), (Some("anim"), "stop();")], "a URI action is not a script");
+     assert!(page_scripts(&doc, 1, PageEvent::Open).is_empty(), "no such page");
+ }
++
++#[test]
++fn thai_face_is_saved_per_field_and_can_be_reset() {
++    let mut doc = one_page();
++    add_field(&mut doc, 0, [50., 650., 250., 690.], &NewField::Text { multiline: false }, Some("name")).unwrap();
++    let change = |name| FieldProps { thai_font: Some(name), ..Default::default() };
++    assert!(set_props(&mut doc, "name", &change(Some("/unknown.ttf".into()))).is_err());
++    if let Some(entry) = pdfcraft_fonts::available_thai_fonts().first() {
++        eprintln!("qualified font selection");
++        set_props(&mut doc, "name", &change(Some(entry.name.clone()))).unwrap();
++        set_value(&mut doc, "name", &FieldValue::Text("น้ำ 9 ๙".into())).unwrap();
++        let mut doc = reopen(&doc);
++        let all = fields(&doc);
++        let f = field(&all, "name");
++        assert_eq!(appearance::thai_font_name(&doc, f).as_ref(), Some(&entry.name));
++        assert!(ap(&doc, &f.widgets[0]).contains("/PCTh"));
++        set_props(&mut doc, "name", &change(None)).unwrap();
++        assert!(appearance::thai_font_name(&doc, field(&fields(&doc), "name")).is_none());
++    }
++}
+diff --git a/crates/ui-egui/src/canvas.rs b/crates/ui-egui/src/canvas.rs
+index 2d06b03174c25c41f7562053b0082cd7ed6b2613..1484d2fafd59bf9230404df6ec1ad59f83fbf551 100644
+--- a/crates/ui-egui/src/canvas.rs
++++ b/crates/ui-egui/src/canvas.rs
+@@ -376,6 +376,8 @@ pub struct PageSession {
+     pub(crate) pictures: crate::image_pick::PagePictures,
+     /// Commenting state: selected comment, the comments tool, composer.
+     pub comments: crate::comments::CommentView,
++    pub fill_font: Option<String>,
++    pub mark_font: Option<String>,
+     pub measure: crate::measure_ui::MeasureView,
+     /// Form filling state: the focused field.
+     pub forms: crate::forms_ui::FormView,
+@@ -463,6 +465,8 @@ impl PageSession {
+             pending_pick: None,
+             pictures: Default::default(),
+             comments: crate::comments::CommentView::from_info(info),
++            fill_font: None,
++            mark_font: None,
+             measure: Default::default(),
+             forms: Default::default(),
+             prepare: Default::default(),
+diff --git a/crates/ui-egui/src/dialogs/comment_props.rs b/crates/ui-egui/src/dialogs/comment_props.rs
+index a6e03e4c1dcb6e8e6b8d29298adeacab9c83c4b2..73103278d1e83b9b2af703526daa376329fb1272 100644
+--- a/crates/ui-egui/src/dialogs/comment_props.rs
++++ b/crates/ui-egui/src/dialogs/comment_props.rs
+@@ -98,8 +98,7 @@ fn opening(o: &CommentProps) -> DialogFields {
+         f.set("border_shape", shape.name());
+     }
+     if let Some(size) = o.font_size {
+-        let font_id =
+-            pdfcraft_fonts::active_thai_font_entry().map(|t| format!("thai:{}", t.path.display())).unwrap_or_else(|| "helvetica".to_string());
++        let font_id = o.font.clone().unwrap_or_else(|| "Helvetica".into());
+         f.set("font", FieldValue::Text(font_id));
+         f.set("font_size", FieldValue::Number(size));
+     }
+@@ -139,10 +138,8 @@ pub fn edited(original: &CommentProps, fields: &DialogFields) -> CommentProps {
+         e.color = fields.color(COLOUR).map(rgb).or(e.color);
+     }
+     if e.font_size.is_some() {
+-        if let Some(font) = fields.text("font")
+-            && let Some(path) = font.strip_prefix("thai:")
+-        {
+-            let _ = pdfcraft_fonts::set_active_thai_font_by_path(std::path::Path::new(path));
++        if let Some(font) = text("font") {
++            e.font = Some(font);
+         }
+         e.border_color = fields.color(BORDER).map(rgb);
+         e.font_size = fields.number("font_size").or(e.font_size);
+@@ -269,14 +266,14 @@ fn comment_props_dialog<'b>(
+         rows.push(PropertyRow::field(colour_row(FILL, tl!("Fill colour"), Optional::Fill, recent.clone())));
+     }
+     if o.font_size.is_some() {
+-        let mut choices: Vec<(String, String)> = vec![("helvetica".to_string(), "Helvetica".to_string())];
++        let mut choices: Vec<(String, String)> = ["Helvetica", "Times", "Courier"].into_iter().map(|f| (f.into(), f.into())).collect();
+         for tf in pdfcraft_fonts::available_thai_fonts() {
+-            choices.push((format!("thai:{}", tf.path.display()), format!("{} (Thai)", tf.name)));
++            choices.push((format!("thai:{}", tf.name), format!("{} (Thai)", tf.name)));
+         }
+         rows.push(PropertyRow::field(Param::new(
+             "font",
+             tl!("Font"),
+-            ParamKind::choice(choices.into_iter().map(|(id, l)| (id, l.into())).collect(), Some("helvetica".into())),
++            ParamKind::choice(choices.into_iter().map(|(id, l)| (id, l.into())).collect(), Some("Helvetica".into())),
+         )));
+         rows.push(PropertyRow::field(
+             Param::number("font_size", tl!("Font size"), 12.0, 0.5, 1).bounds(Some(1.0), Some(400.0)).unit(UnitKind::Points),
+@@ -635,6 +632,14 @@ fn changes(o: &CommentProps, e: &CommentProps, page: usize, index: usize, t: &Co
+     }
+     if t.restylable
+         && t.font_size.is_some()
++        && e.font != o.font
++        && let Some(font) = e.font.clone()
++    {
++        out.push(Edit::FontAnnotation { page, index, font });
++    }
++    if t.restylable
++        && t.font_size.is_some()
++        && moved(e.font_size, o.font_size)
+         && let Some(size) = e.font_size
+     {
+         out.push(Edit::FontSizeAnnotation { page, index, size });
+diff --git a/crates/ui-egui/src/dialogs/marks_ui.rs b/crates/ui-egui/src/dialogs/marks_ui.rs
+index 4fb434848ee8c53aad515ba9b2feccace1979c61..e78cb201520b55d10deb2f39aeb476cf2b27adf3 100644
+--- a/crates/ui-egui/src/dialogs/marks_ui.rs
++++ b/crates/ui-egui/src/dialogs/marks_ui.rs
+@@ -157,6 +157,7 @@ fn pages_phrase(pages: &[usize], one: &str, many: &str) -> String {
+ 
+ #[derive(Clone, Debug, PartialEq)]
+ pub struct MarksDraft {
++    pub thai_font: Option<String>,
+     pub hf: HeaderFooter,
+     pub wm: Watermark,
+     pub bg: Background,
+@@ -183,6 +184,7 @@ pub struct MarksDraft {
+ impl Default for MarksDraft {
+     fn default() -> Self {
+         Self {
++            thai_font: None,
+             hf: HeaderFooter::default(),
+             wm: Watermark::default(),
+             bg: Background::default(),
+@@ -356,8 +358,7 @@ fn opening_fields(d: &MarksDraft, kind: MarkKind, m: &MarginUnits) -> DialogFiel
+     f.set("range", PageRangeOptions::field_value(&d.range));
+     match kind {
+         MarkKind::HeaderFooter => {
+-            let font_id =
+-                pdfcraft_fonts::active_thai_font_entry().map(|e| format!("thai:{}", e.path.display())).unwrap_or_else(|| face_id(d.hf.font).into());
++            let font_id = d.thai_font.as_ref().map(|name| format!("thai:{name}")).unwrap_or_else(|| face_id(d.hf.font).into());
+             f.set("font", FieldValue::Text(font_id));
+             f.set("hf.size", FieldValue::Number(d.hf.font_size));
+             f.set("hf.underline", FieldValue::Bool(d.hf.underline));
+@@ -380,8 +381,7 @@ fn opening_fields(d: &MarksDraft, kind: MarkKind, m: &MarginUnits) -> DialogFiel
+             f.set("file.is_pdf", FieldValue::Bool(d.file.as_ref().is_some_and(|x| x.1.starts_with(b"%PDF"))));
+             f.set("file.page", FieldValue::Int(d.file_page as i64));
+             if kind == MarkKind::Watermark {
+-                let font_id =
+-                    pdfcraft_fonts::active_thai_font_entry().map(|e| format!("thai:{}", e.path.display())).unwrap_or_else(|| "helvetica".to_string());
++                let font_id = d.thai_font.as_ref().map(|name| format!("thai:{name}")).unwrap_or_else(|| "helvetica".to_string());
+                 f.set("wm.font", FieldValue::Text(font_id));
+                 f.set("file.scale", FieldValue::Number(d.wm.scale * 100.0));
+                 f.set("wm.text", FieldValue::Text(d.wm.text.clone()));
+@@ -422,11 +422,8 @@ fn read_fields(d: &mut MarksDraft, f: &DialogFields, kind: MarkKind, m: &MarginU
+     match kind {
+         MarkKind::HeaderFooter => {
+             if let Some(id) = f.text("font") {
+-                if let Some(path) = id.strip_prefix("thai:") {
+-                    let _ = pdfcraft_fonts::set_active_thai_font_by_path(path);
+-                    let mono = pdfcraft_fonts::active_thai_font_entry().is_some_and(|e| e.family.contains("Mono") || e.family.contains("Typewriter"));
+-                    d.hf.font = if mono { FontFamily::Courier } else { FontFamily::Helvetica };
+-                } else if let Some(face) = FACES.iter().find(|(i, _)| *i == id) {
++                d.thai_font = id.strip_prefix("thai:").map(str::to_owned);
++                if let Some(face) = FACES.iter().find(|(i, _)| *i == id) {
+                     d.hf.font = face.1;
+                 }
+             }
+@@ -454,11 +451,7 @@ fn read_fields(d: &mut MarksDraft, f: &DialogFields, kind: MarkKind, m: &MarginU
+             d.file_page = f.int("file.page").map_or(d.file_page, |p| p.clamp(1, 9999) as usize);
+             let scale = f.number("file.scale").map(|p| p / 100.0);
+             if kind == MarkKind::Watermark {
+-                if let Some(id) = f.text("wm.font")
+-                    && let Some(path) = id.strip_prefix("thai:")
+-                {
+-                    let _ = pdfcraft_fonts::set_active_thai_font_by_path(path);
+-                }
++                d.thai_font = f.text("wm.font").and_then(|id| id.strip_prefix("thai:")).map(str::to_owned);
+                 d.wm.scale = scale.unwrap_or(d.wm.scale);
+                 if let Some(text) = f.text("wm.text") {
+                     text.clone_into(&mut d.wm.text);
+@@ -501,7 +494,15 @@ struct Notes {
+ /// holds a name.
+ fn notes_of(kind: MarkKind, d: &MarksDraft, has_file: bool, g: &Geometry, selection: &[usize]) -> Notes {
+     let applies = d.range.pages(g.count, g.current, selection).len();
+-    let refused = undrawable(kind, d);
++    let refused =
++        if let Some(name) = d.thai_font.as_deref().filter(|_| kind == MarkKind::HeaderFooter || (kind == MarkKind::Watermark && !d.use_file)) {
++            let Some(font) = pdfcraft_fonts::thai_font_named(name) else {
++                return Notes { ready: false, reason: Some(tl!("Cannot load this font.").into()), applies };
++            };
++            pdfcraft_fonts::with_thai_face(font, || undrawable(kind, d))
++        } else {
++            undrawable(kind, d)
++        };
+     let ready = refused.is_none()
+         && match kind {
+             MarkKind::HeaderFooter => d.hf.text.iter().any(|x| !x.trim().is_empty()),
+@@ -595,7 +596,7 @@ fn file_rows(rows: &mut Vec<Param>) {
+ fn font_choices() -> Vec<(String, String)> {
+     let mut choices: Vec<(String, String)> = FACES.iter().map(|(id, f)| ((*id).to_string(), f.label().to_string())).collect();
+     for tf in pdfcraft_fonts::available_thai_fonts() {
+-        choices.push((format!("thai:{}", tf.path.display()), format!("{} (Thai)", tf.name)));
++        choices.push((format!("thai:{}", tf.name), format!("{} (Thai)", tf.name)));
+     }
+     choices
+ }
+@@ -949,6 +950,8 @@ impl PdfCraftApp {
+         let selection = self.selected_pages(index);
+         self.marks_draft.replace = replace;
+         self.marks_draft.opened(kind);
++        self.marks_draft.thai_font = self.views[index].session.mark_font.clone();
++        crate::font_combo::sync_preview_font(ctx, self.marks_draft.thai_font.as_deref());
+         self.marks_draft.preview = None;
+         let units = MarginUnits::of(self.units);
+         let geometry = Geometry { count, current, units };
+@@ -1088,7 +1091,11 @@ impl PdfCraftApp {
+         let source = crate::canvas::pictures::DocPages::new(&self.session, doc_id).revisions(&self.views[index].revisions);
+         let units = MarginUnits::of(self.units);
+         let d = &mut self.marks_draft;
++        let prior = d.thai_font.clone();
+         read_fields(d, &fields, kind, &units);
++        if prior != d.thai_font {
++            crate::font_combo::sync_preview_font(ctx, d.thai_font.as_deref());
++        }
+ 
+         if let Some(step) = step {
+             let shown = shown_preview(&d.range, &mut d.preview, current, count, &selection);
+@@ -1133,7 +1140,22 @@ impl PdfCraftApp {
+         let units = MarginUnits::of(self.units);
+         read_fields(&mut self.marks_draft, &answer.fields, kind, &units);
+         let edit = edit(&self.marks_draft, kind, count, current, &selection);
+-        self.apply_edit(ctx, edit);
++        if let Some(name) = self
++            .marks_draft
++            .thai_font
++            .clone()
++            .filter(|_| kind == MarkKind::HeaderFooter || (kind == MarkKind::Watermark && !self.marks_draft.use_file))
++        {
++            let Some(face) = pdfcraft_fonts::thai_font_named(&name) else {
++                self.notify_tr("Cannot load this font.");
++                return;
++            };
++            if pdfcraft_fonts::with_thai_face(face, || self.apply_edit(ctx, edit)) {
++                self.views[index].session.mark_font = Some(name);
++            }
++        } else if self.apply_edit(ctx, edit) && kind != MarkKind::Background {
++            self.views[index].session.mark_font = None;
++        }
+     }
+ 
+     /// The file Browse picked, for the dialog that asked: dropped when that dialog is closed, or
+diff --git a/crates/ui-egui/src/editing.rs b/crates/ui-egui/src/editing.rs
+index d4dc91ffc6e51ab8506486c33ed62659689f0112..208433464d94586e719261dc44808cf495a07911 100644
+--- a/crates/ui-egui/src/editing.rs
++++ b/crates/ui-egui/src/editing.rs
+@@ -212,7 +212,13 @@ impl PdfCraftApp {
+             }
+             _ => Vec::new(),
+         };
+-        match self.session.apply(id, edit.clone()) {
++        let command = match (&edit, &self.views[i].session.fill_font) {
++            (Edit::AddAnnotation(a), Some(font)) if matches!(a.shape, pdfcraft_engine::Shape::Typewriter { .. }) => {
++                Edit::AddTextWithFont(a.clone(), font.clone())
++            }
++            _ => edit.clone(),
++        };
++        match self.session.apply(id, command) {
+             Ok(()) => {
+                 let Some(doc) = self.session.get(id) else { return true };
+                 let info = &doc.info;
+@@ -1290,6 +1296,7 @@ fn comment_page(edit: &Edit) -> Option<usize> {
+         | Edit::StyleAnnotation { page, .. }
+         | Edit::FillAnnotation { page, .. }
+         | Edit::PartOpacity { page, .. }
++        | Edit::FontAnnotation { page, .. }
+         | Edit::FontSizeAnnotation { page, .. }
+         | Edit::BorderColorAnnotation { page, .. }
+         | Edit::BorderShapeAnnotation { page, .. }
+diff --git a/crates/ui-egui/src/font_combo.rs b/crates/ui-egui/src/font_combo.rs
+index 2726d0e657450996d14de7ec6af7d9ae480a08d4..17eadf3816651595403556b3c2df06637a9e3bcd 100644
+--- a/crates/ui-egui/src/font_combo.rs
++++ b/crates/ui-egui/src/font_combo.rs
+@@ -17,8 +17,7 @@ pub(crate) enum FontSelection {
+ /// Render a font selection combo box.
+ ///
+ /// Returns `Some(FontSelection)` when a new font is chosen by the user.
+-/// When a Thai or installed font is chosen, it automatically activates the Thai font via
+-/// `pdfcraft_fonts::set_active_thai_font_by_path` and refreshes egui font definitions.
++/// Validate before returning a selection. The caller decides its scope.
+ pub(crate) fn font_combo_box(
+     ui: &mut Ui,
+     id_salt: impl std::hash::Hash + std::fmt::Debug,
+@@ -26,6 +25,7 @@ pub(crate) fn font_combo_box(
+     width: Option<f32>,
+ ) -> Option<FontSelection> {
+     let mut chosen = None;
++    let error_id = ui.make_persistent_id(("font-error", &id_salt));
+ 
+     let mut combo = egui::ComboBox::from_id_salt(id_salt).selected_text(current_label);
+     if let Some(w) = width {
+@@ -134,10 +134,21 @@ pub(crate) fn font_combo_box(
+         }
+     });
+ 
+-    if let Some(ref sel) = chosen {
+-        apply_font_selection(ui, sel);
++    if let Some(sel) = chosen.take() {
++        chosen = match sel {
++            FontSelection::Installed(path) => pdfcraft_fonts::available_thai_fonts().into_iter().find(|e| e.path == path).map(FontSelection::Thai),
++            other => Some(other),
++        };
++        if let Some(FontSelection::Thai(entry)) = &chosen
++            && pdfcraft_fonts::thai_font_named(&entry.name).is_none()
++        {
++            chosen = None
++        }
++        ui.data_mut(|d| d.insert_temp(error_id, chosen.is_none()));
++    }
++    if ui.data(|d| d.get_temp::<bool>(error_id).unwrap_or_default()) {
++        ui.colored_label(ui.visuals().error_fg_color, tl!("Cannot load this font. Choose a font with Thai characters."));
+     }
+-
+     chosen
+ }
+ 
+@@ -145,16 +156,16 @@ pub(crate) fn font_combo_box(
+ /// changing the document Thai font updates the preview without changing the UI/Comments font.
+ pub(crate) fn preview_font_id(ctx: &egui::Context, size: f32, monospace: bool) -> egui::FontId {
+     let preview_family = egui::FontFamily::Name("thai-preview".into());
+-    if !monospace && pdfcraft_fonts::active_thai_font_entry().is_some() && ctx.fonts(|f| f.definitions().families.contains_key(&preview_family)) {
++    if !monospace && ctx.fonts(|f| f.definitions().families.contains_key(&preview_family)) {
+         return egui::FontId::new(size, preview_family);
+     }
+     if monospace { egui::FontId::monospace(size) } else { egui::FontId::proportional(size) }
+ }
+ 
+ /// Register the currently active Thai font under `"thai-preview"` for dialog previews.
+-pub(crate) fn sync_preview_font(ctx: &egui::Context) {
++pub(crate) fn sync_preview_font(ctx: &egui::Context, name: Option<&str>) {
+     #[cfg(not(target_arch = "wasm32"))]
+-    if let Some(active) = pdfcraft_fonts::active_thai_font() {
++    if let Some(active) = name.and_then(pdfcraft_fonts::thai_font_named).or_else(pdfcraft_fonts::active_thai_font) {
+         let mut defs = ctx.fonts(|f| f.definitions().clone());
+         let mut stack = defs.families.get(&egui::FontFamily::Proportional).cloned().unwrap_or_default();
+         let preview_key = "thai-preview-active".to_owned();
+@@ -167,25 +178,5 @@ pub(crate) fn sync_preview_font(ctx: &egui::Context) {
+         ctx.set_fonts(defs);
+     }
+     #[cfg(target_arch = "wasm32")]
+-    let _ = ctx;
+-}
+-
+-/// Activate font selection
+-fn apply_font_selection(ui: &mut Ui, sel: &FontSelection) {
+-    #[cfg(not(target_arch = "wasm32"))]
+-    {
+-        let path_opt: Option<&std::path::Path> = match sel {
+-            FontSelection::Thai(entry) => Some(&entry.path),
+-            FontSelection::Installed(p) => Some(p.as_path()),
+-            FontSelection::Standard(_) => None,
+-        };
+-
+-        if let Some(path) = path_opt
+-            && pdfcraft_fonts::set_active_thai_font_by_path(path).is_ok()
+-        {
+-            sync_preview_font(ui.ctx());
+-        }
+-    }
+-    #[cfg(target_arch = "wasm32")]
+-    let _ = (ui, sel);
++    let _ = (ctx, name);
+ }
+diff --git a/crates/ui-egui/src/fonts.rs b/crates/ui-egui/src/fonts.rs
+index 6fcbe11da5deee4af8b6f2b76556425d8c0ca132..32b784e20d1035093ea86670675eb2760e8eb1e1 100644
+--- a/crates/ui-egui/src/fonts.rs
++++ b/crates/ui-egui/src/fonts.rs
+@@ -68,7 +68,15 @@ pub fn ui_fonts(lang: Lang) -> UiFonts<'static> {
+         .app_face("Inter-Medium", own_face(platform, "Inter-Medium", INTER_MEDIUM), std::slice::from_ref(&medium))
+         .app_face("Inter-SemiBold", own_face(platform, "Inter-SemiBold", INTER_SEMIBOLD), std::slice::from_ref(&semibold))
+         .family(Family::named(MEDIUM).weight(500))
+-        .family(Family::named(SEMIBOLD).weight(600))
++        .family(Family::named(SEMIBOLD).weight(600));
++    let fonts = if !system_fonts_off && let Some(face) = pdfcraft_fonts::document_thai_font() {
++        let mut data = FontData::from_static(face.bytes);
++        data.index = face.index;
++        fonts.app_face("PdfCraft-Thai", on_interface_baseline(data), &[proportional.clone(), monospace.clone(), medium.clone(), semibold.clone()])
++    } else {
++        fonts
++    };
++    let fonts = fonts
+         // As production's default fonts, with no system face: Hack draws the triangles and arrows (▸, ⇧) that
+         // Inter and JetBrains Mono lack in every family, the weighted ones included, and Noto Emoji the check mark
+         // and other text symbols.
+diff --git a/crates/ui-egui/src/hotbar.rs b/crates/ui-egui/src/hotbar.rs
+index 2c543dc0dbbacdcfb7a914fe66fb62865bb3ae3c..ce22329f73096ed32efd23b70a58f8d4ea5e2498 100644
+--- a/crates/ui-egui/src/hotbar.rs
++++ b/crates/ui-egui/src/hotbar.rs
+@@ -368,11 +368,25 @@ fn fill_text_controls(ui: &mut egui::Ui, app: &mut PdfCraftApp) {
+         });
+     }
+ 
+-    let font_label = pdfcraft_fonts::active_thai_font_entry().map(|e| e.name).unwrap_or_else(|| "Helvetica".to_string());
+-    if let Some(_sel) = crate::font_combo::font_combo_box(ui, "hotbar-fill-font", &font_label, Some(110.0))
+-        && let Some((page, index)) = picked
+-    {
+-        app.apply_edit(ui.ctx(), Edit::FontSizeAnnotation { page, index, size: app.fill_text_size });
++    if let Some((i, id)) = app.active_ids() {
++        let selected = picked.and_then(|(page, index)| app.session.get(id)?.comment_props(page, index)?.font);
++        let default = pdfcraft_fonts::active_thai_font_entry().map(|entry| format!("thai:{}", entry.name));
++        let key = selected.as_ref().or(app.views[i].session.fill_font.as_ref()).or(default.as_ref()).map_or("Helvetica", String::as_str);
++        let label = key.strip_prefix("thai:").unwrap_or(key);
++        if let Some(sel) = crate::font_combo::font_combo_box(ui, "hotbar-fill-font", label, Some(110.0)) {
++            let font = match sel {
++                crate::font_combo::FontSelection::Standard(name) => name.to_string(),
++                crate::font_combo::FontSelection::Thai(entry) => format!("thai:{}", entry.name),
++                crate::font_combo::FontSelection::Installed(_) => return,
++            };
++            if let Some((page, index)) = picked {
++                if key != font {
++                    app.apply_edit(ui.ctx(), Edit::FontAnnotation { page, index, font });
++                }
++            } else {
++                app.views[i].session.fill_font = Some(font);
++            }
++        }
+     }
+ 
+     let (min, max) = (crate::fill_sign::MIN_TEXT_SIZE, crate::fill_sign::MAX_TEXT_SIZE);
+diff --git a/crates/ui-egui/src/tools/prepare/dialog.rs b/crates/ui-egui/src/tools/prepare/dialog.rs
+index 9ca8e98ca1b891dbef3e6f7d22fc84b3c48770f6..e46c0d7d2ec85259f3d28ff6cb6da31c82d95433 100644
+--- a/crates/ui-egui/src/tools/prepare/dialog.rs
++++ b/crates/ui-egui/src/tools/prepare/dialog.rs
+@@ -76,6 +76,7 @@ pub(crate) fn open(app: &mut PdfCraftApp, name: &str, widget: usize, tab: FieldT
+     let mut d = FieldDraft::new(&f, widget);
+     d.tab = tab;
+     d.look = doc.field_look(name);
++    d.thai_font = doc.field_thai_font(name);
+     d.check_style = doc.field_check_style(name);
+     let others: Vec<String> = doc.form.iter().filter(|x| x.name != name).map(|x| x.name.clone()).collect();
+     d.others = others.clone();
+@@ -83,6 +84,7 @@ pub(crate) fn open(app: &mut PdfCraftApp, name: &str, widget: usize, tab: FieldT
+     d.chained = doc.field_action_chains(name);
+     if let Some(o) = d.original.as_mut() {
+         o.look = d.look;
++        o.thai_font = d.thai_font.clone();
+         o.check_style = d.check_style;
+         o.others = others;
+         o.actions = d.actions.clone();
+diff --git a/crates/ui-egui/src/tools/prepare/draft.rs b/crates/ui-egui/src/tools/prepare/draft.rs
+index ccd040559ae4e6a01e39c96f4219cc36428cfa10..45c800c69ab259e7f7d729d05f305a8762cee92d 100644
+--- a/crates/ui-egui/src/tools/prepare/draft.rs
++++ b/crates/ui-egui/src/tools/prepare/draft.rs
+@@ -94,8 +94,7 @@ pub struct FieldDraft {
+     /// `/MK /R`: 0, 90, 180 or 270 degrees counterclockwise.
+     pub rotation: i64,
+     pub look: Option<FieldLook>,
+-    pub font_changed: bool,
+-    pub standard_font: bool,
++    pub thai_font: Option<String>,
+     /// Check boxes and radio buttons: the mark when on (Options tab).
+     pub check_style: Option<pdfcraft_engine::CheckStyle>,
+     pub format: Format,
+@@ -167,8 +166,7 @@ impl Default for FieldDraft {
+             on_state: String::new(),
+             export_value: String::new(),
+             font_size: 0.0,
+-            standard_font: false,
+-            font_changed: false,
++            thai_font: None,
+             position: [0.0; 4],
+             rotation: 0,
+             look: None,
+@@ -236,8 +234,7 @@ impl FieldDraft {
+             position: [r[0], r[1], r[2] - r[0], r[3] - r[1]],
+             rotation: f.widgets.get(widget).map(|w| w.rotation).unwrap_or(0),
+             look: None,
+-            font_changed: false,
+-            standard_font: false,
++            thai_font: None,
+             check_style: None,
+             format: f.actions.format.clone(),
+             validate: f.actions.validate.clone(),
+@@ -304,7 +301,8 @@ impl FieldDraft {
+                 (self.widget, [x, y, x + w.max(4.0), y + h.max(4.0)])
+             }),
+             rotation: (self.rotation != o.rotation).then_some((self.widget, self.rotation)),
+-            look: (self.look != o.look || self.font_changed).then_some(self.look).flatten(),
++            thai_font: (self.thai_font != o.thai_font).then(|| self.thai_font.clone()),
++            look: (self.look != o.look).then_some(self.look).flatten(),
+             appearance: None,
+             check_style: (self.check_style != o.check_style).then_some(self.check_style).flatten(),
+             format: (self.format != o.format).then(|| self.format.clone()),
+diff --git a/crates/ui-egui/src/tools/prepare/properties.rs b/crates/ui-egui/src/tools/prepare/properties.rs
+index bbdf6c97c080ca9b28bf0cae2731aeeff5be411a..e20f43d62e9bcd9fbd9adc39e6077ad995f89ebf 100644
+--- a/crates/ui-egui/src/tools/prepare/properties.rs
++++ b/crates/ui-egui/src/tools/prepare/properties.rs
+@@ -200,16 +200,12 @@ fn appearance_tab(ui: &mut egui::Ui, d: &mut FieldDraft, recent: &RecentColours,
+     }
+     number_row(ui, "font-size", tl!("Font Size:"), &mut d.font_size, 2.0..=100.0, Some(tl!("pt")), !auto);
+     let Some(l) = d.look.as_mut() else { return };
+-    let current_label = if d.standard_font {
+-        l.font.label().to_string()
+-    } else {
+-        pdfcraft_fonts::active_thai_font_entry().map(|e| e.name).unwrap_or_else(|| l.font.label().to_string())
+-    };
++    let current_label = d.thai_font.clone().unwrap_or_else(|| l.font.label().to_string());
+     Field::new(tl!("Font:")).id_salt("font").show(ui, |ui, _| {
+         if let Some(sel) = crate::font_combo::font_combo_box(ui, "field-font", &current_label, Some(140.0)) {
+             match sel {
+                 crate::font_combo::FontSelection::Standard(name) => {
+-                    d.standard_font = true;
++                    d.thai_font = None;
+                     if name == "Times" {
+                         l.font = FieldFont::Times;
+                     } else if name == "Courier" {
+@@ -219,19 +215,14 @@ fn appearance_tab(ui: &mut egui::Ui, d: &mut FieldDraft, recent: &RecentColours,
+                     }
+                 }
+                 crate::font_combo::FontSelection::Thai(entry) => {
+-                    d.standard_font = false;
+-                    d.font_changed = true;
++                    d.thai_font = Some(entry.name);
+                     if entry.family.contains("Mono") || entry.family.contains("Typewriter") {
+                         l.font = FieldFont::Courier;
+                     } else {
+                         l.font = FieldFont::Helvetica;
+                     }
+                 }
+-                crate::font_combo::FontSelection::Installed(_) => {
+-                    d.standard_font = false;
+-                    d.font_changed = true;
+-                    l.font = FieldFont::Helvetica;
+-                }
++                crate::font_combo::FontSelection::Installed(_) => {}
+             }
+         }
+     });

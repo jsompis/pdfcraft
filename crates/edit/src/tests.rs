@@ -8677,7 +8677,11 @@ fn added_thai_text_wraps_clusters_and_survives_reopen() {
     add_content(&mut doc, 0, &Content::Text(t.clone())).unwrap();
     let reopened = reopen(&doc);
     assert_eq!(list_added(&reopened)[0].content, Content::Text(AddedText { rect: super::added::text_rect(&t), ..t.clone() }));
-    let narrow = AddedText { rect: [0.0, 0.0, 16.0, 200.0], text: "กิ่กิ่กิ่".into(), ..t.clone() };
+    // Make a single cluster fit even for narrow faces, with no room for a second.
+    let advance = pdfcraft_fonts::shape_thai("กิ่").unwrap()[0].advance * t.size;
+    let narrow = AddedText {
+        char_spacing: (t.size - advance).max(0.0), rect: [0.0, 0.0, 16.0, 200.0], text: "กิ่กิ่กิ่".into(), ..t.clone()
+    };
     assert_eq!(super::added::lines(&narrow), ["กิ่", "กิ่", "กิ่"]);
     update_content(&mut doc, 0, 0, &Content::Text(AddedText { text: "แก้ไข น้ำ".into(), ..t.clone() })).unwrap();
     assert!(!own(&doc, 0).is_empty());
@@ -8715,7 +8719,11 @@ fn added_thai_text_wraps_between_dictionary_words() {
     let rows = super::added::lines(&spaced);
     assert!(rows.iter().all(|r| !r.starts_with(' ') && !r.ends_with(' ')), "{rows:?}");
     assert_eq!(rows.concat(), "น้ำประปาสะอาดปลอดภัย");
-    let narrow = AddedText { rect: [0.0, 0.0, 16.0, 200.0], text: "กิ่กิ่กิ่".into(), ..t.clone() };
+    // Make a single cluster fit even for narrow faces, with no room for a second.
+    let advance = pdfcraft_fonts::shape_thai("กิ่").unwrap()[0].advance * t.size;
+    let narrow = AddedText {
+        char_spacing: (t.size - advance).max(0.0), rect: [0.0, 0.0, 16.0, 200.0], text: "กิ่กิ่กิ่".into(), ..t.clone()
+    };
     assert_eq!(super::added::lines(&narrow), ["กิ่", "กิ่", "กิ่"]);
     // Spaces that open a paragraph are kept, but they are not a row of their own: a first word
     // too wide to fit after them stays on the first row (or breaks between clusters there).
@@ -15833,7 +15841,7 @@ fn explicit_builtin_thai_replaces_an_unavailable_source_without_installing_a_fon
     }
     assert!(choice.is_some(), "the document-font menu must offer a bundled Thai replacement");
     let error = text::rewrite_block(&mut doc, 0, 0, Some("นน"), &text::BlockStyle::default()).unwrap_err().to_string();
-    assert!(error.contains("UnavailableThai") && error.contains("Noto Sans Thai"), "{error}");
+    assert!(error.contains("UnavailableThai") && error.contains(pdfcraft_fonts::document_thai_font().unwrap().family), "{error}");
     let draft = "น้ำ กิ่ กี้ ผู้ใช้";
     text::rewrite_block(&mut doc, 0, 0, Some(draft), &style).unwrap();
     let mut doc = reopen(&doc);
@@ -15859,8 +15867,12 @@ fn explicit_builtin_thai_replaces_an_unavailable_source_without_installing_a_fon
     };
     text::rewrite_block(&mut selected, 0, 0, Some("Ab"), &style).unwrap();
     let lines = text::text_lines(&reopen(&selected), 0).unwrap();
-    assert!(lines.iter().any(|l| l.text == "A" && l.base_font.contains("NotoSansThai")));
+    assert!(lines.iter().any(|l| l.text == "A" && l.base_font.contains(&thai_test_family())));
     assert!(lines.iter().any(|l| l.text == "b" && l.base_font == "Helvetica"));
+}
+
+fn thai_test_family() -> String {
+    pdfcraft_fonts::document_thai_font().unwrap().family.replace(' ', "")
 }
 
 #[test]
@@ -15878,7 +15890,7 @@ fn existing_thai_subset_uses_shaped_matching_face_without_embedding_variable_fon
     let cmap =
         doc.add(Object::Stream(Stream::flate(Dict::new(), b"1 begincodespacerange <00> <FF> endcodespacerange 1 beginbfchar <41> <0E19> endbfchar")));
     doc.update_dict(pdfcraft_cos::ObjRef::new(5, 0), |f| {
-        f.set(b"BaseFont".to_vec(), Object::name("ABCDEF+NotoSansThai-Regular"));
+        f.set(b"BaseFont".to_vec(), Object::name(&format!("ABCDEF+{}-Regular", thai_test_family())));
         f.set(b"ToUnicode".to_vec(), Object::Ref(cmap));
     })
     .unwrap();
@@ -15916,7 +15928,7 @@ fn a_bold_thai_subset_is_not_completed_with_the_regular_bundled_face() {
     let mut descriptor = Dict::new();
     descriptor.set(b"FontWeight".to_vec(), Object::Int(700));
     doc.update_dict(pdfcraft_cos::ObjRef::new(5, 0), |f| {
-        f.set(b"BaseFont".to_vec(), Object::name("ABCDEF+NotoSansThai"));
+        f.set(b"BaseFont".to_vec(), Object::name(&format!("ABCDEF+{}", thai_test_family())));
         f.set(b"ToUnicode".to_vec(), Object::Ref(cmap));
         f.set(b"FontDescriptor".to_vec(), Object::Dict(descriptor));
     })
@@ -15943,12 +15955,12 @@ fn a_complete_program_in_another_style_does_not_keep_the_bundled_thai_face_out()
     let cmap =
         doc.add(Object::Stream(Stream::flate(Dict::new(), b"1 begincodespacerange <00> <FF> endcodespacerange 1 beginbfchar <41> <0E19> endbfchar")));
     doc.update_dict(pdfcraft_cos::ObjRef::new(5, 0), |f| {
-        f.set(b"BaseFont".to_vec(), Object::name("ABCDEF+NotoSansThai"));
+        f.set(b"BaseFont".to_vec(), Object::name(&format!("ABCDEF+{}", thai_test_family())));
         f.set(b"ToUnicode".to_vec(), Object::Ref(cmap));
     })
     .unwrap();
     let complete = with_legacy_thai_cmap(include_bytes!("../../../assets/fonts/Inter-Regular.ttf").to_vec());
-    let mut bold = legacy_thai_font(&mut doc, "NotoSansThai", &complete, LEGACY_THAI_UNICODE);
+    let mut bold = legacy_thai_font(&mut doc, &thai_test_family(), &complete, LEGACY_THAI_UNICODE);
     let Some(Object::Array(mut descendants)) = bold.get(b"DescendantFonts").cloned() else { panic!("fixture") };
     let Some(Object::Dict(descendant)) = descendants.first_mut() else { panic!("fixture") };
     let Some(Object::Dict(mut descriptor)) = descendant.get(b"FontDescriptor").cloned() else { panic!("fixture") };
@@ -17020,7 +17032,7 @@ fn thai_paragraphs_break_the_row_on_unicode_row_breaks() {
             b"1 begincodespacerange <00> <FF> endcodespacerange 1 beginbfchar <41> <0E19> endbfchar",
         )));
         doc.update_dict(pdfcraft_cos::ObjRef::new(5, 0), |f| {
-            f.set(b"BaseFont".to_vec(), Object::name("ABCDEF+NotoSansThai-Regular"));
+            f.set(b"BaseFont".to_vec(), Object::name(&format!("ABCDEF+{}-Regular", thai_test_family())));
             f.set(b"ToUnicode".to_vec(), Object::Ref(cmap));
         })
         .unwrap();

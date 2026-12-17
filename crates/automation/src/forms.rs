@@ -646,6 +646,7 @@ impl Automation {
             }
         };
         Ok(FieldProps {
+            thai_font: a.opt_str("thai_font")?.map(|s| (!s.is_empty()).then(|| s.to_owned())),
             rect,
             export_value: a
                 .opt_str("export_value")?

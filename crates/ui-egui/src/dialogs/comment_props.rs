@@ -98,8 +98,7 @@ fn opening(o: &CommentProps) -> DialogFields {
         f.set("border_shape", shape.name());
     }
     if let Some(size) = o.font_size {
-        let font_id =
-            pdfcraft_fonts::active_thai_font_entry().map(|t| format!("thai:{}", t.path.display())).unwrap_or_else(|| "helvetica".to_string());
+        let font_id = o.font.clone().unwrap_or_else(|| "Helvetica".into());
         f.set("font", FieldValue::Text(font_id));
         f.set("font_size", FieldValue::Number(size));
     }
@@ -139,10 +138,8 @@ pub fn edited(original: &CommentProps, fields: &DialogFields) -> CommentProps {
         e.color = fields.color(COLOUR).map(rgb).or(e.color);
     }
     if e.font_size.is_some() {
-        if let Some(font) = fields.text("font")
-            && let Some(path) = font.strip_prefix("thai:")
-        {
-            let _ = pdfcraft_fonts::set_active_thai_font_by_path(std::path::Path::new(path));
+        if let Some(font) = text("font") {
+            e.font = Some(font);
         }
         e.border_color = fields.color(BORDER).map(rgb);
         e.font_size = fields.number("font_size").or(e.font_size);
@@ -269,14 +266,14 @@ fn comment_props_dialog<'b>(
         rows.push(PropertyRow::field(colour_row(FILL, tl!("Fill colour"), Optional::Fill, recent.clone())));
     }
     if o.font_size.is_some() {
-        let mut choices: Vec<(String, String)> = vec![("helvetica".to_string(), "Helvetica".to_string())];
+        let mut choices: Vec<(String, String)> = ["Helvetica", "Times", "Courier"].into_iter().map(|f| (f.into(), f.into())).collect();
         for tf in pdfcraft_fonts::available_thai_fonts() {
-            choices.push((format!("thai:{}", tf.path.display()), format!("{} (Thai)", tf.name)));
+            choices.push((format!("thai:{}", tf.name), format!("{} (Thai)", tf.name)));
         }
         rows.push(PropertyRow::field(Param::new(
             "font",
             tl!("Font"),
-            ParamKind::choice(choices.into_iter().map(|(id, l)| (id, l.into())).collect(), Some("helvetica".into())),
+            ParamKind::choice(choices.into_iter().map(|(id, l)| (id, l.into())).collect(), Some("Helvetica".into())),
         )));
         rows.push(PropertyRow::field(
             Param::number("font_size", tl!("Font size"), 12.0, 0.5, 1).bounds(Some(1.0), Some(400.0)).unit(UnitKind::Points),
@@ -635,6 +632,14 @@ fn changes(o: &CommentProps, e: &CommentProps, page: usize, index: usize, t: &Co
     }
     if t.restylable
         && t.font_size.is_some()
+        && e.font != o.font
+        && let Some(font) = e.font.clone()
+    {
+        out.push(Edit::FontAnnotation { page, index, font });
+    }
+    if t.restylable
+        && t.font_size.is_some()
+        && moved(e.font_size, o.font_size)
         && let Some(size) = e.font_size
     {
         out.push(Edit::FontSizeAnnotation { page, index, size });

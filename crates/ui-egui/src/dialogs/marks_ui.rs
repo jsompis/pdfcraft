@@ -157,6 +157,7 @@ fn pages_phrase(pages: &[usize], one: &str, many: &str) -> String {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct MarksDraft {
+    pub thai_font: Option<String>,
     pub hf: HeaderFooter,
     pub wm: Watermark,
     pub bg: Background,
@@ -183,6 +184,7 @@ pub struct MarksDraft {
 impl Default for MarksDraft {
     fn default() -> Self {
         Self {
+            thai_font: None,
             hf: HeaderFooter::default(),
             wm: Watermark::default(),
             bg: Background::default(),
@@ -356,8 +358,7 @@ fn opening_fields(d: &MarksDraft, kind: MarkKind, m: &MarginUnits) -> DialogFiel
     f.set("range", PageRangeOptions::field_value(&d.range));
     match kind {
         MarkKind::HeaderFooter => {
-            let font_id =
-                pdfcraft_fonts::active_thai_font_entry().map(|e| format!("thai:{}", e.path.display())).unwrap_or_else(|| face_id(d.hf.font).into());
+            let font_id = d.thai_font.as_ref().map(|name| format!("thai:{name}")).unwrap_or_else(|| face_id(d.hf.font).into());
             f.set("font", FieldValue::Text(font_id));
             f.set("hf.size", FieldValue::Number(d.hf.font_size));
             f.set("hf.underline", FieldValue::Bool(d.hf.underline));
@@ -380,8 +381,7 @@ fn opening_fields(d: &MarksDraft, kind: MarkKind, m: &MarginUnits) -> DialogFiel
             f.set("file.is_pdf", FieldValue::Bool(d.file.as_ref().is_some_and(|x| x.1.starts_with(b"%PDF"))));
             f.set("file.page", FieldValue::Int(d.file_page as i64));
             if kind == MarkKind::Watermark {
-                let font_id =
-                    pdfcraft_fonts::active_thai_font_entry().map(|e| format!("thai:{}", e.path.display())).unwrap_or_else(|| "helvetica".to_string());
+                let font_id = d.thai_font.as_ref().map(|name| format!("thai:{name}")).unwrap_or_else(|| "helvetica".to_string());
                 f.set("wm.font", FieldValue::Text(font_id));
                 f.set("file.scale", FieldValue::Number(d.wm.scale * 100.0));
                 f.set("wm.text", FieldValue::Text(d.wm.text.clone()));
@@ -422,11 +422,8 @@ fn read_fields(d: &mut MarksDraft, f: &DialogFields, kind: MarkKind, m: &MarginU
     match kind {
         MarkKind::HeaderFooter => {
             if let Some(id) = f.text("font") {
-                if let Some(path) = id.strip_prefix("thai:") {
-                    let _ = pdfcraft_fonts::set_active_thai_font_by_path(path);
-                    let mono = pdfcraft_fonts::active_thai_font_entry().is_some_and(|e| e.family.contains("Mono") || e.family.contains("Typewriter"));
-                    d.hf.font = if mono { FontFamily::Courier } else { FontFamily::Helvetica };
-                } else if let Some(face) = FACES.iter().find(|(i, _)| *i == id) {
+                d.thai_font = id.strip_prefix("thai:").map(str::to_owned);
+                if let Some(face) = FACES.iter().find(|(i, _)| *i == id) {
                     d.hf.font = face.1;
                 }
             }
@@ -454,11 +451,7 @@ fn read_fields(d: &mut MarksDraft, f: &DialogFields, kind: MarkKind, m: &MarginU
             d.file_page = f.int("file.page").map_or(d.file_page, |p| p.clamp(1, 9999) as usize);
             let scale = f.number("file.scale").map(|p| p / 100.0);
             if kind == MarkKind::Watermark {
-                if let Some(id) = f.text("wm.font")
-                    && let Some(path) = id.strip_prefix("thai:")
-                {
-                    let _ = pdfcraft_fonts::set_active_thai_font_by_path(path);
-                }
+                d.thai_font = f.text("wm.font").and_then(|id| id.strip_prefix("thai:")).map(str::to_owned);
                 d.wm.scale = scale.unwrap_or(d.wm.scale);
                 if let Some(text) = f.text("wm.text") {
                     text.clone_into(&mut d.wm.text);
@@ -501,7 +494,15 @@ struct Notes {
 /// holds a name.
 fn notes_of(kind: MarkKind, d: &MarksDraft, has_file: bool, g: &Geometry, selection: &[usize]) -> Notes {
     let applies = d.range.pages(g.count, g.current, selection).len();
-    let refused = undrawable(kind, d);
+    let refused =
+        if let Some(name) = d.thai_font.as_deref().filter(|_| kind == MarkKind::HeaderFooter || (kind == MarkKind::Watermark && !d.use_file)) {
+            let Some(font) = pdfcraft_fonts::thai_font_named(name) else {
+                return Notes { ready: false, reason: Some(tl!("Cannot load this font.").into()), applies };
+            };
+            pdfcraft_fonts::with_thai_face(font, || undrawable(kind, d))
+        } else {
+            undrawable(kind, d)
+        };
     let ready = refused.is_none()
         && match kind {
             MarkKind::HeaderFooter => d.hf.text.iter().any(|x| !x.trim().is_empty()),
@@ -595,7 +596,7 @@ fn file_rows(rows: &mut Vec<Param>) {
 fn font_choices() -> Vec<(String, String)> {
     let mut choices: Vec<(String, String)> = FACES.iter().map(|(id, f)| ((*id).to_string(), f.label().to_string())).collect();
     for tf in pdfcraft_fonts::available_thai_fonts() {
-        choices.push((format!("thai:{}", tf.path.display()), format!("{} (Thai)", tf.name)));
+        choices.push((format!("thai:{}", tf.name), format!("{} (Thai)", tf.name)));
     }
     choices
 }
@@ -949,6 +950,8 @@ impl PdfCraftApp {
         let selection = self.selected_pages(index);
         self.marks_draft.replace = replace;
         self.marks_draft.opened(kind);
+        self.marks_draft.thai_font = self.views[index].session.mark_font.clone();
+        crate::font_combo::sync_preview_font(ctx, self.marks_draft.thai_font.as_deref());
         self.marks_draft.preview = None;
         let units = MarginUnits::of(self.units);
         let geometry = Geometry { count, current, units };
@@ -1088,7 +1091,11 @@ impl PdfCraftApp {
         let source = crate::canvas::pictures::DocPages::new(&self.session, doc_id).revisions(&self.views[index].revisions);
         let units = MarginUnits::of(self.units);
         let d = &mut self.marks_draft;
+        let prior = d.thai_font.clone();
         read_fields(d, &fields, kind, &units);
+        if prior != d.thai_font {
+            crate::font_combo::sync_preview_font(ctx, d.thai_font.as_deref());
+        }
 
         if let Some(step) = step {
             let shown = shown_preview(&d.range, &mut d.preview, current, count, &selection);
@@ -1133,7 +1140,22 @@ impl PdfCraftApp {
         let units = MarginUnits::of(self.units);
         read_fields(&mut self.marks_draft, &answer.fields, kind, &units);
         let edit = edit(&self.marks_draft, kind, count, current, &selection);
-        self.apply_edit(ctx, edit);
+        if let Some(name) = self
+            .marks_draft
+            .thai_font
+            .clone()
+            .filter(|_| kind == MarkKind::HeaderFooter || (kind == MarkKind::Watermark && !self.marks_draft.use_file))
+        {
+            let Some(face) = pdfcraft_fonts::thai_font_named(&name) else {
+                self.notify_tr("Cannot load this font.");
+                return;
+            };
+            if pdfcraft_fonts::with_thai_face(face, || self.apply_edit(ctx, edit)) {
+                self.views[index].session.mark_font = Some(name);
+            }
+        } else if self.apply_edit(ctx, edit) && kind != MarkKind::Background {
+            self.views[index].session.mark_font = None;
+        }
     }
 
     /// The file Browse picked, for the dialog that asked: dropped when that dialog is closed, or

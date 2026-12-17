@@ -99,6 +99,8 @@ pub struct FieldProps {
     pub export_value: Option<(usize, String)>,
     /// Font size (0 = auto).
     pub font_size: Option<f64>,
+    /// Thai face name for text and combo fields. Some(None) restores automatic selection.
+    pub thai_font: Option<Option<String>>,
     /// Position: move or resize one widget (its index in [`Field::widgets`]) to a new rect in
     /// user space.
     pub rect: Option<(usize, [f64; 4])>,

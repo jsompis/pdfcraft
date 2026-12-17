@@ -212,7 +212,13 @@ impl PdfCraftApp {
             }
             _ => Vec::new(),
         };
-        match self.session.apply(id, edit.clone()) {
+        let command = match (&edit, &self.views[i].session.fill_font) {
+            (Edit::AddAnnotation(a), Some(font)) if matches!(a.shape, pdfcraft_engine::Shape::Typewriter { .. }) => {
+                Edit::AddTextWithFont(a.clone(), font.clone())
+            }
+            _ => edit.clone(),
+        };
+        match self.session.apply(id, command) {
             Ok(()) => {
                 let Some(doc) = self.session.get(id) else { return true };
                 let info = &doc.info;
@@ -1290,6 +1296,7 @@ fn comment_page(edit: &Edit) -> Option<usize> {
         | Edit::StyleAnnotation { page, .. }
         | Edit::FillAnnotation { page, .. }
         | Edit::PartOpacity { page, .. }
+        | Edit::FontAnnotation { page, .. }
         | Edit::FontSizeAnnotation { page, .. }
         | Edit::BorderColorAnnotation { page, .. }
         | Edit::BorderShapeAnnotation { page, .. }

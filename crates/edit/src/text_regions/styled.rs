@@ -184,12 +184,12 @@ impl CharacterPreparation<'_> {
                         "the bundled Thai font ({thai_choice}) is not in this build, which has no craft-fonts Thai face; load a complete Thai font or choose one the page lists"
                     ))
                 })?;
-                if !covers_rows(face.bytes, span) {
-                    let missing = span.chars().find(|&c| !row_break(c) && !pdfcraft_fonts::embedding::covers(face.bytes, c.encode_utf8(&mut [0; 4])));
-                    return Err(EditError::Invalid(match missing {
-                        Some(c) => format!("{} has no glyph for {c} (U+{:04X}); choose a font that covers the text", face.family, u32::from(c)),
-                        None => format!("{} cannot show every character in this selection; choose a font that covers the text", face.family),
-                    }));
+                if let Some(c) = span.chars().find(|&c| !row_break(c) && !pdfcraft_fonts::thai_has(c)) {
+                    return Err(EditError::Invalid(format!(
+                        "{} has no glyph for {c} (U+{:04X}); choose a font that covers the text",
+                        face.family,
+                        u32::from(c)
+                    )));
                 }
                 substituted = Some(face.family.to_owned());
                 true
@@ -1163,19 +1163,20 @@ fn matching_thai_outline(doc: &Document, fonts: &Dict, source: &TextLine, span: 
         .get(source.font.as_bytes())
         .and_then(|f| doc.dict(f))
         .map_or(FontStyle { bold: source.bold, italic: source.italic }, |f| FontStyle::of(doc, &f, &Metrics::from_dict(doc, &f)));
-    if style.bold || style.italic {
-        return false;
-    }
-    if !span.chars().any(|c| matches!(u32::from(c), 0x0e00..=0x0e7f))
-        || !pdfcraft_fonts::embedding::matching_faces(&source.base_font).iter().any(|f| std::ptr::eq(*f, face))
-        || !covers_rows(face.bytes, span)
+    // A discovered face can complete the same family in the outline path.
+    // Keep the separate allowlist for embedding full font programs unchanged.
+    let family = pdfcraft_fonts::embedding::face_key(&source.base_font);
+    if style.bold
+        || style.italic
+        || !face.style.eq_ignore_ascii_case("Regular")
+        || family.is_empty()
+        || (family != pdfcraft_fonts::embedding::face_key(face.family) && family != pdfcraft_fonts::embedding::face_key(&face.name()))
+        || !span.chars().any(pdfcraft_fonts::shaped_text::is_thai)
+        || !span.chars().filter(|c| !row_break(*c)).all(pdfcraft_fonts::thai_has)
     {
         return false;
     }
-    // A registered complete matching program also completes the source subset.
-    // Do not replace it with bundled outlines merely because the original resource is a subset.
-    // Only one in the source's style does (`program_candidates`), so only that one counts here.
-    let family = pdfcraft_fonts::embedding::face_key(&source.base_font);
+    // A complete matching source program in the same style still takes precedence.
     !fonts.iter().filter_map(|(_, font)| doc.dict(font)).any(|font| {
         let metrics = Metrics::from_dict(doc, &font);
         pdfcraft_fonts::embedding::face_key(&metrics.base_font) == family

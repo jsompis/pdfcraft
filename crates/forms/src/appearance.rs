@@ -784,9 +784,17 @@ fn draws(doc: &Document, f: &Field, wd: &Dict, text: &str) -> bool {
 /// Why text field `f` can't take `text`: it has Thai that a widget's font can't hold and this
 /// build can't draw (it has no Thai face, or the face lacks a character), which would come out
 /// as `?`. `None` for text it can draw, and for a password field, which shows `*`.
+pub fn thai_font_name(doc: &Document, f: &Field) -> Option<String> {
+    doc.get(f.obj).as_dict()?.get(b"PCThaiFont")?.as_string().map(|s| s.to_text())
+}
+
 pub(crate) fn thai_refusal(doc: &Document, f: &Field, text: &str) -> Option<String> {
     if f.has(flags::PASSWORD) || !text.chars().any(shaped_text::is_thai) {
         return None;
+    }
+    if let Some(name) = thai_font_name(doc, f) {
+        let Some(font) = pdfcraft_fonts::thai_font_named(&name) else { return Some("The selected Thai font is unavailable".into()) };
+        return pdfcraft_fonts::with_thai_face(font, || shaped_text::thai_refusal(text));
     }
     let held = |w: &Widget| {
         let wd = doc.get(w.obj).as_dict().cloned().unwrap_or_default();
@@ -798,6 +806,12 @@ pub(crate) fn thai_refusal(doc: &Document, f: &Field, text: &str) -> Option<Stri
 
 /// [`field_appearance_drawn`], and whether the text drawn is cut off by the box.
 fn field_appearance_fit(doc: &Document, f: &Field, w: &Widget, values: &[String], format: bool) -> (Stream, Option<char>, Option<Overflow>) {
+    let selected = thai_font_name(doc, f).and_then(|name| pdfcraft_fonts::thai_font_named(&name));
+    let draw = || draw_field(doc, f, w, values, format, selected.is_some());
+    if let Some(face) = selected { pdfcraft_fonts::with_thai_face(face, draw) } else { draw() }
+}
+
+fn draw_field(doc: &Document, f: &Field, w: &Widget, values: &[String], format: bool, custom_thai: bool) -> (Stream, Option<char>, Option<Overflow>) {
     let wobj = doc.get(w.obj);
     let wd = wobj.as_dict().cloned().unwrap_or_default();
     // The Format event: what is shown, not what is stored.
@@ -847,7 +861,7 @@ fn field_appearance_fit(doc: &Document, f: &Field, w: &Widget, values: &[String]
     let thai = matches!(f.kind, FieldKind::Text | FieldKind::Combo)
         && !f.is_comb()
         && text.chars().any(shaped_text::is_thai)
-        && !dr.as_ref().is_some_and(|(_, enc)| matches!(enc, FontText::Simple(_)) && can_show(enc, &text, false))
+        && (custom_thai || !dr.as_ref().is_some_and(|(_, enc)| matches!(enc, FontText::Simple(_)) && can_show(enc, &text, false)))
         && shaped_text::thai_refusal(&text).is_none();
     let latin_text: String = if thai { text.chars().filter(|c| !shaped_text::is_thai(*c)).collect() } else { text.clone() };
     // Latin, Greek and Cyrillic the form's font can't hold, nor Helvetica, are drawn from the

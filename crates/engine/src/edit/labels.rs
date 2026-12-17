@@ -227,7 +227,7 @@ impl Edit {
                 pdfcraft_measure::Kind::Area => "Measure area",
             }),
             Edit::SetMeasurementScale { .. } => Label::of("Set measurement scale"),
-            Edit::AddAnnotation(a) => Label::of(add_annotation(&a.shape)),
+            Edit::AddAnnotation(a) | Edit::AddTextWithFont(a, _) => Label::of(add_annotation(&a.shape)),
             Edit::AddCustomStamp { .. } => Label::of("Add stamp"),
             Edit::AddModel3d { .. } => Label::of("Add 3D model"),
             Edit::DeleteAnnotation { .. } => Label::of("Delete comment"),
@@ -257,6 +257,7 @@ impl Edit {
             Edit::StyleAnnotation { .. }
             | Edit::FillAnnotation { .. }
             | Edit::PartOpacity { .. }
+            | Edit::FontAnnotation { .. }
             | Edit::FontSizeAnnotation { .. }
             | Edit::BorderColorAnnotation { .. }
             | Edit::BorderShapeAnnotation { .. }

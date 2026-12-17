@@ -137,6 +137,14 @@ fn set_props_target(doc: &mut Document, name: &str, object: Option<ObjRef>, prop
     }
     let all = fields(doc);
     let f = all.iter().find(|f| f.name == name && object.is_none_or(|obj| f.obj == obj)).ok_or_else(|| FormError::NoSuchField(name.into()))?.clone();
+    if let Some(Some(face)) = &props.thai_font {
+        if !matches!(f.kind, FieldKind::Text | FieldKind::Combo) || f.is_comb() {
+            return invalid("Thai fonts require a text or combo field without comb spacing");
+        }
+        if pdfcraft_fonts::thai_font_named(face).is_none() {
+            return invalid("The selected Thai font is unavailable");
+        }
+    }
     let export_options = props.export_value.as_ref().map(|(index, value)| button_export_options(&f, *index, value)).transpose()?;
     if props.export_value.is_some() && props.options.is_some() {
         return invalid("give export_value or options, not both");
@@ -298,6 +306,13 @@ fn set_props_target(doc: &mut Document, name: &str, object: Option<ObjRef>, prop
             Some(None) if parent_default => d.set(b"DV".to_vec(), PdfString::text("")),
             Some(None) => {
                 d.remove(b"DV");
+            }
+            None => {}
+        }
+        match &props.thai_font {
+            Some(Some(name)) => d.set(b"PCThaiFont".to_vec(), PdfString::text(name)),
+            Some(None) => {
+                d.remove(b"PCThaiFont");
             }
             None => {}
         }

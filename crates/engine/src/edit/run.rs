@@ -50,7 +50,7 @@ pub(crate) fn check_permission(edit: &Edit, p: &pdfcraft_cos::Permissions) -> Re
             }
         }
         Edit::AddMeasurement(_)
-        | Edit::AddAnnotation(_)
+        | Edit::AddAnnotation(_) | Edit::AddTextWithFont(_,_)
         | Edit::PasteComments { .. }
         | Edit::AddCustomStamp { .. }
         | Edit::AddModel3d { .. }
@@ -69,7 +69,7 @@ pub(crate) fn check_permission(edit: &Edit, p: &pdfcraft_cos::Permissions) -> Re
         | Edit::StyleAnnotation { .. }
         | Edit::FillAnnotation { .. }
         | Edit::PartOpacity { .. }
-        | Edit::FontSizeAnnotation { .. }
+        | Edit::FontAnnotation { .. } | Edit::FontSizeAnnotation { .. }
         | Edit::BorderColorAnnotation { .. }
         | Edit::BorderShapeAnnotation { .. }
         | Edit::SetAnnotationInfo { .. }
@@ -639,6 +639,10 @@ pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut E
             measure::add(doc, m, &cx.meta())?;
         }
         Edit::SetMeasurementScale { page, bbox, name, scale } => measure::set_scale(doc, *page, *bbox, name, scale)?,
+        Edit::AddTextWithFont(a, font) => {
+            pdfcraft_annot::add_text_with_font(doc, a, font, &cx.meta())?;
+        }
+        Edit::FontAnnotation { page, index, font } => pdfcraft_annot::set_font(doc, *page, *index, font, &cx.meta())?,
         Edit::AddAnnotation(a) => {
             pdfcraft_annot::add_annotation(doc, a, &cx.meta())?;
         }

@@ -34,7 +34,7 @@ pub fn has_thai_layout(bytes: &[u8]) -> bool {
 /// `latn` (`ScriptList::select`); then, given no language, a language system tagged `dflt`,
 /// else the script's default one. Marks under a script or language it doesn't select don't
 /// count, nor does a GPOS with only kerning.
-fn positions_thai_marks(face: &FontRef) -> bool {
+pub(crate) fn positions_thai_marks(face: &FontRef) -> bool {
     use skrifa::Tag;
     let Ok(gpos) = face.gpos() else { return false };
     let (Ok(scripts), Ok(features)) = (gpos.script_list(), gpos.feature_list()) else { return false };
@@ -234,7 +234,28 @@ mod tests {
             eprintln!("skipping thai_positioning_does_not_require_optional_gsub: built without craft-fonts (set CRAFT_FONTS_DIR to run it)");
             return;
         };
+        // This experiment needs a GPOS source. A legacy face cannot lose GSUB and
+        // still demonstrate GPOS positioning. Check the refusal too, then use a GPOS face.
+        let face = if positions_thai_marks(&FontRef::from_index(face.bytes, face.index).unwrap()) {
+            face
+        } else {
+            assert!(!has_thai_layout(face.bytes));
+            crate::CRAFT_FONTS
+                .iter()
+                .filter(|f| f.has_script("Thai"))
+                .chain(crate::available_thai_fonts().into_iter().filter_map(|e| crate::thai_font_named(&e.name)))
+                .find(|f| FontRef::from_index(f.bytes, f.index).is_ok_and(|f| positions_thai_marks(&f)))
+                .expect("GPOS test needs a Thai OpenType face such as Noto Sans Thai alongside the legacy face")
+        };
         let mut bytes = face.bytes.to_vec();
+        // A TTC table directory is relative to the selected face, its table offsets
+        // are absolute. Move just the directory to give this standalone test an SFNT.
+        if bytes.starts_with(b"ttcf") {
+            let slot = 12 + face.index as usize * 4;
+            let start = u32::from_be_bytes(bytes[slot..slot + 4].try_into().unwrap()) as usize;
+            let count = u16::from_be_bytes([bytes[start + 4], bytes[start + 5]]) as usize;
+            bytes.copy_within(start..start + 12 + count * 16, 0);
+        }
         // Keep the actual GPOS anchors and outlines while removing optional substitutions.
         // Table payloads stay at their original offsets; no font fixture is committed.
         let count = u16::from_be_bytes([bytes[4], bytes[5]]) as usize;

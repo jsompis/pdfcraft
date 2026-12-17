@@ -319,6 +319,7 @@ pub struct Props {
     pub fill: Option<Rgb>,
     /// Text boxes, typewriter text and callouts: the `/DA` font size in points.
     pub font_size: Option<f64>,
+    pub font: Option<String>,
     /// Text boxes, typewriter text and callouts: the border's own colour (`None`: the text's).
     pub border_color: Option<Rgb>,
     /// Text boxes and typewriter text: the border's shape (callouts have none to choose).
@@ -368,6 +369,16 @@ pub fn props(doc: &Document, page: usize, index: usize) -> Option<Props> {
         locked: annotation_flags(doc, d) & FLAG_LOCKED != 0,
         fillable: fillable(&subtype),
         fill: fill_of(d),
+        font: style.map(|s| {
+            crate::modify::saved_font(d).unwrap_or_else(|| {
+                match s.face {
+                    pdfcraft_fonts::Std14::TimesRoman => "Times",
+                    pdfcraft_fonts::Std14::Courier => "Courier",
+                    _ => "Helvetica",
+                }
+                .to_owned()
+            })
+        }),
         font_size: style.map(|s| s.size),
         border_color: (subtype == "FreeText").then(|| appearance::da_border(d)).flatten(),
         border_shape: (subtype == "FreeText" && !d.contains(b"CL")).then(|| BorderShape::of(d)),

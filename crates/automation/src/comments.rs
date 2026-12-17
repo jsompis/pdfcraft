@@ -786,6 +786,9 @@ impl Automation {
         if fill_opacity.is_some() || text_opacity.is_some() {
             edits.push(Edit::PartOpacity { page, index, fill: fill_opacity, text: text_opacity });
         }
+        if let Some(font) = a.opt_str("font")? {
+            edits.push(Edit::FontAnnotation { page, index, font: font.into() });
+        }
         if let Some(size) = a.opt_num("font_size")? {
             if !(1.0..=400.0).contains(&size) {
                 return Err(ToolError::InvalidArgs("font_size must be 1–400 pt".into()));
@@ -819,7 +822,7 @@ impl Automation {
         }
         if edits.is_empty() {
             return Err(ToolError::InvalidArgs(
-                "nothing to change: pass contents, color, opacity, fill_opacity, text_opacity, width, fill, border_color, border_shape, font_size, rect, move or points".into(),
+                "nothing to change: pass contents, color, opacity, fill_opacity, text_opacity, width, fill, border_color, border_shape, font, font_size, rect, move or points".into(),
             ));
         }
         let edit = if edits.len() == 1 { edits.remove(0) } else { Edit::Batch { label: "Edit comment".into(), edits } };

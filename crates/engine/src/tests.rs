@@ -16268,3 +16268,20 @@ fn inline_conversions_refuse_office_documents_without_running_libreoffice() {
     assert_eq!(s.convert_to_pdf_inline("notes.txt", &Arc::new(b"hello".to_vec())).unwrap().0, SourceKind::Text);
     assert!(s.as_pdf_inline("scan.jpg", &Arc::new(jpeg_bytes())).unwrap().starts_with(b"%PDF-"));
 }
+
+#[test]
+fn free_text_font_has_its_own_undo_step() {
+    let (mut session, id) = session_with(1);
+    let shape = Shape::Typewriter { rect: [40., 40., 180., 80.], font_size: 17. };
+    let text = NewAnnotation { page: 0, style: Style::default_for(&shape), shape, contents: "Order 123".into(), author: "Test".into() };
+    session.apply(id, Edit::AddTextWithFont(text, "Courier".into())).unwrap();
+    let before = session.get(id).unwrap().bytes.clone();
+    session.apply(id, Edit::FontAnnotation { page: 0, index: 0, font: "Times".into() }).unwrap();
+    let after = session.get(id).unwrap().comment_props(0, 0).unwrap();
+    assert_eq!(after.font.as_deref(), Some("Times"));
+    assert_eq!(after.font_size, Some(17.));
+    session.undo(id).unwrap();
+    assert_eq!(session.get(id).unwrap().bytes, before);
+    session.redo(id).unwrap();
+    assert_eq!(session.get(id).unwrap().comment_props(0, 0).unwrap().font, after.font);
+}

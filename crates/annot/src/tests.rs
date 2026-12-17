@@ -5712,3 +5712,31 @@ endstream",
     assert!(list(&doc, 0)[0].contains(b"AAPL:AKExtras"));
     assert!(doc.repair_log().is_empty(), "{:?}", doc.repair_log());
 }
+
+#[test]
+fn font_selection_survives_save_and_is_local_to_free_text() {
+    let mut doc = fixture();
+    let item = new(0, Shape::TextBox { rect: [50., 600., 400., 650.], font_size: 16. });
+    let a = add_text_with_font(&mut doc, &item, "Courier", &meta("first")).unwrap();
+    let b = add_text_with_font(&mut doc, &item, "Times", &meta("second")).unwrap();
+    let mut doc = reopen(&doc);
+    assert!(text(&list(&doc, 0)[a], b"DA").contains("/Cour "));
+    assert!(text(&list(&doc, 0)[b], b"DA").contains("/TiRo "));
+    let before = props(&doc, 0, a).unwrap();
+    assert!(set_font(&mut doc, 0, a, "thai:/missing.ttf", &meta("bad")).is_err());
+    assert_eq!(props(&doc, 0, a).unwrap(), before);
+    if let Some(entry) = pdfcraft_fonts::available_thai_fonts().first() {
+        eprintln!("qualified font selection");
+        let font = format!("thai:{}", entry.name);
+        set_font(&mut doc, 0, a, &font, &meta("font")).unwrap();
+        set_contents(&mut doc, 0, a, "น้ำ 9 ๙", &meta("content")).unwrap();
+        let mut doc = reopen(&doc);
+        let after = props(&doc, 0, a).unwrap();
+        assert_eq!(after.font, Some(font));
+        assert_eq!(after.font_size, before.font_size);
+        assert_eq!(props(&doc, 0, b).unwrap().font.as_deref(), Some("Times"));
+        assert!(ap_content(&doc, &list(&doc, 0)[a]).contains("/PCTh"));
+        set_font(&mut doc, 0, a, "Helvetica", &meta("reset")).unwrap();
+        assert!(!list(&doc, 0)[a].contains(b"PCThaiFont"));
+    }
+}

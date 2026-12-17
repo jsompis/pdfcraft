@@ -376,6 +376,8 @@ pub struct PageSession {
     pub(crate) pictures: crate::image_pick::PagePictures,
     /// Commenting state: selected comment, the comments tool, composer.
     pub comments: crate::comments::CommentView,
+    pub fill_font: Option<String>,
+    pub mark_font: Option<String>,
     pub measure: crate::measure_ui::MeasureView,
     /// Form filling state: the focused field.
     pub forms: crate::forms_ui::FormView,
@@ -463,6 +465,8 @@ impl PageSession {
             pending_pick: None,
             pictures: Default::default(),
             comments: crate::comments::CommentView::from_info(info),
+            fill_font: None,
+            mark_font: None,
             measure: Default::default(),
             forms: Default::default(),
             prepare: Default::default(),

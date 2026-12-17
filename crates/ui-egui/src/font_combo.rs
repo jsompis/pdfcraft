@@ -17,8 +17,7 @@ pub(crate) enum FontSelection {
 /// Render a font selection combo box.
 ///
 /// Returns `Some(FontSelection)` when a new font is chosen by the user.
-/// When a Thai or installed font is chosen, it automatically activates the Thai font via
-/// `pdfcraft_fonts::set_active_thai_font_by_path` and refreshes egui font definitions.
+/// Validate before returning a selection. The caller decides its scope.
 pub(crate) fn font_combo_box(
     ui: &mut Ui,
     id_salt: impl std::hash::Hash + std::fmt::Debug,
@@ -26,6 +25,7 @@ pub(crate) fn font_combo_box(
     width: Option<f32>,
 ) -> Option<FontSelection> {
     let mut chosen = None;
+    let error_id = ui.make_persistent_id(("font-error", &id_salt));
 
     let mut combo = egui::ComboBox::from_id_salt(id_salt).selected_text(current_label);
     if let Some(w) = width {
@@ -134,10 +134,21 @@ pub(crate) fn font_combo_box(
         }
     });
 
-    if let Some(ref sel) = chosen {
-        apply_font_selection(ui, sel);
+    if let Some(sel) = chosen.take() {
+        chosen = match sel {
+            FontSelection::Installed(path) => pdfcraft_fonts::available_thai_fonts().into_iter().find(|e| e.path == path).map(FontSelection::Thai),
+            other => Some(other),
+        };
+        if let Some(FontSelection::Thai(entry)) = &chosen
+            && pdfcraft_fonts::thai_font_named(&entry.name).is_none()
+        {
+            chosen = None
+        }
+        ui.data_mut(|d| d.insert_temp(error_id, chosen.is_none()));
     }
-
+    if ui.data(|d| d.get_temp::<bool>(error_id).unwrap_or_default()) {
+        ui.colored_label(ui.visuals().error_fg_color, tl!("Cannot load this font. Choose a font with Thai characters."));
+    }
     chosen
 }
 
@@ -145,16 +156,16 @@ pub(crate) fn font_combo_box(
 /// changing the document Thai font updates the preview without changing the UI/Comments font.
 pub(crate) fn preview_font_id(ctx: &egui::Context, size: f32, monospace: bool) -> egui::FontId {
     let preview_family = egui::FontFamily::Name("thai-preview".into());
-    if !monospace && pdfcraft_fonts::active_thai_font_entry().is_some() && ctx.fonts(|f| f.definitions().families.contains_key(&preview_family)) {
+    if !monospace && ctx.fonts(|f| f.definitions().families.contains_key(&preview_family)) {
         return egui::FontId::new(size, preview_family);
     }
     if monospace { egui::FontId::monospace(size) } else { egui::FontId::proportional(size) }
 }
 
 /// Register the currently active Thai font under `"thai-preview"` for dialog previews.
-pub(crate) fn sync_preview_font(ctx: &egui::Context) {
+pub(crate) fn sync_preview_font(ctx: &egui::Context, name: Option<&str>) {
     #[cfg(not(target_arch = "wasm32"))]
-    if let Some(active) = pdfcraft_fonts::active_thai_font() {
+    if let Some(active) = name.and_then(pdfcraft_fonts::thai_font_named).or_else(pdfcraft_fonts::active_thai_font) {
         let mut defs = ctx.fonts(|f| f.definitions().clone());
         let mut stack = defs.families.get(&egui::FontFamily::Proportional).cloned().unwrap_or_default();
         let preview_key = "thai-preview-active".to_owned();
@@ -167,25 +178,5 @@ pub(crate) fn sync_preview_font(ctx: &egui::Context) {
         ctx.set_fonts(defs);
     }
     #[cfg(target_arch = "wasm32")]
-    let _ = ctx;
-}
-
-/// Activate font selection
-fn apply_font_selection(ui: &mut Ui, sel: &FontSelection) {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let path_opt: Option<&std::path::Path> = match sel {
-            FontSelection::Thai(entry) => Some(&entry.path),
-            FontSelection::Installed(p) => Some(p.as_path()),
-            FontSelection::Standard(_) => None,
-        };
-
-        if let Some(path) = path_opt
-            && pdfcraft_fonts::set_active_thai_font_by_path(path).is_ok()
-        {
-            sync_preview_font(ui.ctx());
-        }
-    }
-    #[cfg(target_arch = "wasm32")]
-    let _ = (ui, sel);
+    let _ = (ctx, name);
 }

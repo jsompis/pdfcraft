@@ -5,7 +5,7 @@ The maintained branch is **thai-support**; see
 The branch name is reusable; the currently qualified base remains **v0.23.2**.
 Future versions, including the documentation's v0.24.0 example, are untested.
 
-Apply **both** patches in `series` order. Patch 0001 alone contains the known
+Apply **all three** patches in `series` order. Patch 0001 alone contains the known
 default text-box discovery regression; patch 0002 restores the working source
 fork's optional-build-hint behavior. A build-time CRAFT_FONTS_DIR hint no longer
 suppresses app/system runtime directories. Explicit PDFCRAFT runtime directory
@@ -21,7 +21,7 @@ overrides remain authoritative. The ordinary models/run recipe is unchanged.
 - Feature squash: `7b6b5b4cf538754ecf15f2bd5004b37f0736df65`.
 - Supplemental default text-box fix:
   `88867975f3ed1215aad5324580c6fac60a0ab546`.
-- Complete feature-only tree:
+- Historical two-patch feature tree:
   `ea7d5f7255c33c4a749dc63f42c8f89f22af9067`.
 - Fresh exact-base two-patch application:
   `b59ed560d3cbc1684ffea5a5367afed7c82e9741`.
@@ -58,8 +58,10 @@ git apply --check "$PATCH_DIR/0001-thai-font-support-v0.23.2.patch"
 git am --3way "$PATCH_DIR/0001-thai-font-support-v0.23.2.patch"
 git apply --check "$PATCH_DIR/0002-restore-default-thai-textbox-discovery.patch"
 git am --3way "$PATCH_DIR/0002-restore-default-thai-textbox-discovery.patch"
+git apply --check "$PATCH_DIR/0003-th-sarabun-new-and-local-font-selection.patch"
+git am --3way "$PATCH_DIR/0003-th-sarabun-new-and-local-font-selection.patch"
 git rev-parse 'HEAD^{tree}'
-# ea7d5f7255c33c4a749dc63f42c8f89f22af9067 on the exact base, before metadata
+# 73b4392b257c9cf9fdccadd4b11a2537a400c0cc on the exact base, before metadata
 ```
 
 Stop on rejected context. Preserve work; resolve owned conflicts explicitly and

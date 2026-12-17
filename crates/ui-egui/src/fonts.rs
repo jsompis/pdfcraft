@@ -68,7 +68,15 @@ pub fn ui_fonts(lang: Lang) -> UiFonts<'static> {
         .app_face("Inter-Medium", own_face(platform, "Inter-Medium", INTER_MEDIUM), std::slice::from_ref(&medium))
         .app_face("Inter-SemiBold", own_face(platform, "Inter-SemiBold", INTER_SEMIBOLD), std::slice::from_ref(&semibold))
         .family(Family::named(MEDIUM).weight(500))
-        .family(Family::named(SEMIBOLD).weight(600))
+        .family(Family::named(SEMIBOLD).weight(600));
+    let fonts = if !system_fonts_off && let Some(face) = pdfcraft_fonts::document_thai_font() {
+        let mut data = FontData::from_static(face.bytes);
+        data.index = face.index;
+        fonts.app_face("PdfCraft-Thai", on_interface_baseline(data), &[proportional.clone(), monospace.clone(), medium.clone(), semibold.clone()])
+    } else {
+        fonts
+    };
+    let fonts = fonts
         // As production's default fonts, with no system face: Hack draws the triangles and arrows (▸, ⇧) that
         // Inter and JetBrains Mono lack in every family, the weighted ones included, and Noto Emoji the check mark
         // and other text symbols.

@@ -368,11 +368,25 @@ fn fill_text_controls(ui: &mut egui::Ui, app: &mut PdfCraftApp) {
         });
     }
 
-    let font_label = pdfcraft_fonts::active_thai_font_entry().map(|e| e.name).unwrap_or_else(|| "Helvetica".to_string());
-    if let Some(_sel) = crate::font_combo::font_combo_box(ui, "hotbar-fill-font", &font_label, Some(110.0))
-        && let Some((page, index)) = picked
-    {
-        app.apply_edit(ui.ctx(), Edit::FontSizeAnnotation { page, index, size: app.fill_text_size });
+    if let Some((i, id)) = app.active_ids() {
+        let selected = picked.and_then(|(page, index)| app.session.get(id)?.comment_props(page, index)?.font);
+        let default = pdfcraft_fonts::active_thai_font_entry().map(|entry| format!("thai:{}", entry.name));
+        let key = selected.as_ref().or(app.views[i].session.fill_font.as_ref()).or(default.as_ref()).map_or("Helvetica", String::as_str);
+        let label = key.strip_prefix("thai:").unwrap_or(key);
+        if let Some(sel) = crate::font_combo::font_combo_box(ui, "hotbar-fill-font", label, Some(110.0)) {
+            let font = match sel {
+                crate::font_combo::FontSelection::Standard(name) => name.to_string(),
+                crate::font_combo::FontSelection::Thai(entry) => format!("thai:{}", entry.name),
+                crate::font_combo::FontSelection::Installed(_) => return,
+            };
+            if let Some((page, index)) = picked {
+                if key != font {
+                    app.apply_edit(ui.ctx(), Edit::FontAnnotation { page, index, font });
+                }
+            } else {
+                app.views[i].session.fill_font = Some(font);
+            }
+        }
     }
 
     let (min, max) = (crate::fill_sign::MIN_TEXT_SIZE, crate::fill_sign::MAX_TEXT_SIZE);

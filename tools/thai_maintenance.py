@@ -19,6 +19,7 @@ FIX = "88867975f3ed1215aad5324580c6fac60a0ab546"
 PATCHES = {
     "0001-thai-font-support-v0.23.2.patch": "17198d726ce517e2df0c72302a59048ba2416c56ff6f655e90267864527c93fb",
     "0002-restore-default-thai-textbox-discovery.patch": "6e3b6fda72c67f1b8449d9449de2183da2f196bd92adbe0912981e1182336ffe",
+    "0003-th-sarabun-new-and-local-font-selection.patch": "ad3a2f90e6f57bcf1c200627bae8eba469464cd44b857413cfd8792ca81274ec"
 }
 MAINTAINED = [str(PACKAGE), "tools/thai_maintenance.py", "docs/thai-maintenance.md",
               "docs/thai-font-support.md", "thai-maintenance.json"]
@@ -122,7 +123,7 @@ def prepare(args):
         git("am", "--3way", patch, cwd=path)
     feature_tree = git("rev-parse", "HEAD^{tree}", cwd=path)
     if args.expected_base == BASE:
-        require(feature_tree == "ea7d5f7255c33c4a749dc63f42c8f89f22af9067",
+        require(feature_tree == "73b4392b257c9cf9fdccadd4b11a2537a400c0cc",
                 "Exact-base feature tree changed")
     # Carry maintenance metadata separately, never recursively inside feature patches.
     for name in MAINTAINED:
@@ -140,6 +141,23 @@ def prepare(args):
     scope(path, args.expected_base)
     clean(path)
     print(f"PREPARED {path} {git('rev-parse', 'HEAD', cwd=path)}; run verify before promotion")
+
+
+CHECKS = [
+    ("default-discovery", "pdfcraft-fonts",
+     "craft::tests::build_font_hint_does_not_hide_default_runtime_directories"),
+    ("thai-textbox-render", "pdfcraft-annot",
+     "tests::thai_in_fill_sign_text_and_text_boxes_is_drawn_from_the_thai_face"),
+    ("greek-cyrillic", "pdfcraft-edit",
+     "tests::added_greek_and_cyrillic_use_vector_fallback_and_survive_reopen"),
+    ("edit-thai", "pdfcraft-edit", "tests::added_thai_text_wraps_clusters_and_survives_reopen"),
+    ("edit-matching", "pdfcraft-edit", "tests::existing_thai_subset_uses_shaped_matching_face_without_embedding_variable_font"),
+    ("font-suite", "pdfcraft-fonts", None),
+    ("font-selection", "pdfcraft-annot", "tests::font_selection_survives_save_and_is_local_to_free_text"),
+    ("form-font", "pdfcraft-forms", "tests::thai_face_is_saved_per_field_and_can_be_reset"),
+    ("font-undo", "pdfcraft-engine", "tests::free_text_font_has_its_own_undo_step"),
+    ("missing-font", "pdfcraft-annot", "tests::thai_in_fill_sign_text_and_text_boxes_is_drawn_from_the_thai_face"),
+]
 
 
 def verify(args):
@@ -162,38 +180,48 @@ def verify(args):
     for key in ["CRAFT_FONTS_DIR", "CRAFT_FONTS_REQUIRED", "CRAFT_THAI_REQUIRED",
                 "PDFCRAFT_FONTS_DIR", "PDFCRAFT_THAI_FONTS_DIR", "PDFCRAFT_THAI_FONT",
                 "PDFCRAFT_CUSTOM_FONT", "PDFCRAFT_TEST_THAI_EXPECT",
-                "PDFCRAFT_DISCOVERY_TEST_CHILD"]:
+                "PDFCRAFT_TEST_EXPECT_FAMILY", "PDFCRAFT_DISCOVERY_TEST_CHILD"]:
         env.pop(key, None)
     env.update(TMPDIR=str(proof / "tmp"), CRAFT_FONTS_DIR=str(fonts),
                PDFCRAFT_TEST_THAI_EXPECT="present", PDFCRAFT_TEST_ARTIFACT_DIR=str(proof / "pdf"))
-    checks = [
-        ("default-discovery", "pdfcraft-fonts",
-         "craft::tests::build_font_hint_does_not_hide_default_runtime_directories"),
-        ("thai-textbox-render", "pdfcraft-annot",
-         "tests::thai_in_fill_sign_text_and_text_boxes_is_drawn_from_the_thai_face"),
-        ("greek-cyrillic", "pdfcraft-edit",
-         "tests::added_greek_and_cyrillic_use_vector_fallback_and_survive_reopen"),
-    ]
     receipt = dict(head=head, tree=tree, base=manifest["base"], base_tag=manifest["base_tag"],
                    patches=PATCHES, font_files={}, checks=[], status="failed")
     for p in sorted(fonts.rglob("*")):
         if p.is_file():
             receipt["font_files"][str(p.relative_to(fonts))] = digest(p)
-    for label, crate, test in checks:
+    for label, crate, test in CHECKS:
         command = ["cargo", "test", "--locked", "--profile", "low-disk", "--target-dir",
-                   str(target), "-p", crate, "--lib", test, "--", "--exact", "--nocapture",
-                   "--test-threads=1"]
+                   str(target), "-p", crate, "--lib"]
+        command += ([test, "--", "--exact"] if test else ["--"])
+        command += ["--nocapture", "--test-threads=1"]
+        check_env = env.copy()
+        if label == "font-suite":
+            # Minimal Thai inputs do not include the Japanese manifest of a full build.
+            # Exercise their fonts through the ordinary native discovery path.
+            check_env.update(CRAFT_FONTS_DIR=str(proof / "no-embedded"), PDFCRAFT_FONTS_DIR=str(fonts))
+        if label == "missing-font":
+            empty = proof / "empty"
+            empty.mkdir()
+            check_env.update(PDFCRAFT_FONTS_DIR=str(empty), PDFCRAFT_TEST_THAI_EXPECT="absent")
+        if label in ("font-selection", "form-font"):
+            check_env["PDFCRAFT_FONTS_DIR"] = str(fonts)
         log = proof / (label + ".log")
         print("+ " + " ".join(command), flush=True)
         with log.open("w") as out:
             out.write(json.dumps(dict(cwd=str(cwd), command=command)) + "\n")
             out.flush()
-            result = subprocess.run(command, cwd=cwd, env=env, text=True,
+            result = subprocess.run(command, cwd=cwd, env=check_env, text=True,
                                     stdout=out, stderr=subprocess.STDOUT)
         output = log.read_text()
         passed = result.returncode == 0 and "test result: ok. 1 passed; 0 failed; 0 ignored;" in output
-        if label == "thai-textbox-render":
-            passed = passed and "qualified Thai fixture: present" in output
+        if not test:
+            passed = result.returncode == 0 and bool(re.search(
+                r"test result: ok[.] [1-9][0-9]* passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;", output))
+            passed = passed and "default_thai_face_shapes_mixed_numbers_and_restores_scopes" in output
+        if label in ("thai-textbox-render", "missing-font"):
+            passed = passed and "qualified Thai fixture: " + check_env["PDFCRAFT_TEST_THAI_EXPECT"] in output
+        if label in ("font-selection", "form-font"):
+            passed = passed and "qualified font selection" in output
         receipt["checks"].append(dict(name=label, command=command, exit=result.returncode,
                                      passed=passed, log_sha256=digest(log)))
         (proof / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
@@ -203,7 +231,7 @@ def verify(args):
             and git("rev-parse", "HEAD^{tree}", cwd=cwd) == tree, "Candidate moved during checks")
     receipt["status"] = "passed"
     (proof / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
-    print(f"VERIFIED 3/3; receipt {proof / 'receipt.json'}")
+    print(f"VERIFIED {len(CHECKS)}/{len(CHECKS)}; receipt {proof / 'receipt.json'}")
 
 
 def promote(args):
@@ -225,7 +253,7 @@ def promote(args):
         log = receipt_path.parent / (check["name"] + ".log")
         require(check["passed"] and check["exit"] == 0 and digest(log) == check["log_sha256"],
                 "Verification evidence changed")
-    require(len(receipt["checks"]) == 3, "Incomplete verification")
+    require([c["name"] for c in receipt["checks"]] == [c[0] for c in CHECKS], "Incomplete verification")
     # Preview before touching stable. Conflicts or stale retained hunks require review,
     # never an ours merge, tree overwrite, reset, or force push.
     predicted = git("merge-tree", "--write-tree", "HEAD", head).splitlines()[0]
@@ -244,7 +272,7 @@ def main():
     for flag in ["tag", "expected-base", "branch", "worktree"]:
         p.add_argument("--" + flag, required=True)
     p.set_defaults(func=prepare)
-    p = commands.add_parser("verify", help="run 3 source-bound checks; never count a skipped positive")
+    p = commands.add_parser("verify", help="run source-bound checks; never count a skipped positive")
     for flag in ["worktree", "font-input", "target-dir"]:
         p.add_argument("--" + flag, required=True)
     p.set_defaults(func=verify)

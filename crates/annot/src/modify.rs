@@ -63,7 +63,7 @@ fn restyle_text(d: &mut Dict, style: TextStyle) {
 
 /// [`restyle_text`] with the border colour `border` (`None`: the text's).
 fn restyle_text_bordered(d: &mut Dict, style: TextStyle, border: Option<crate::Rgb>) {
-    let font = text_style::da_font_name(d).unwrap_or_else(|| "Helv".into());
+    let font = text_style::da_font_name(d).unwrap_or_else(|| text_style::resource_name(style.face).into());
     let [r, g, b] = style.color.map(|x| x.clamp(0.0, 1.0));
     let stroke = border.map(|c| c.map(|x| x.clamp(0.0, 1.0))).map(|[r, g, b]| format!("{} {} {} RG ", n(r), n(g), n(b))).unwrap_or_default();
     d.set(b"DA".to_vec(), PdfString::literal(format!("{} {} {} rg {stroke}/{font} {} Tf", n(r), n(g), n(b), n(style.size)).into_bytes()));
@@ -301,6 +301,10 @@ pub fn set_contents(doc: &mut Document, page: usize, index: usize, text: &str, m
     let (_, r) = annot_ref(doc, page, index)?;
     let before = annot_dict(doc, r);
     let free_text = before.name(b"Subtype") == Some(b"FreeText");
+    let choice = saved_font(&before);
+    with_font(choice.as_deref(), || set_contents_inner(doc, r, before, free_text, text, meta))
+}
+fn set_contents_inner(doc: &mut Document, r: ObjRef, before: Dict, free_text: bool, text: &str, meta: &Meta) -> Result<(), AnnotError> {
     refuse_undrawable_thai(free_text, text)?;
     let snug = free_text && is_snug(&before);
     // The text keeps the look it is drawn with (`/DA`, or `/DS` where it sets one).
@@ -1266,7 +1270,43 @@ pub fn set_font_size(doc: &mut Document, page: usize, index: usize, size: f64, m
     if d.name(b"Subtype") != Some(b"FreeText") {
         return Err(AnnotError::Invalid("only text boxes, typewriter text and callouts have a font size".into()));
     }
-    if !size.is_finite() || !(1.0..=400.0).contains(&size) {
+    let choice = saved_font(&d);
+    with_font(choice.as_deref(), || resize_or_restyle(doc, r, d, Some(size), None, meta))
+}
+
+pub(crate) fn saved_font(d: &Dict) -> Option<String> {
+    if d.name(b"Subtype") != Some(b"FreeText") {
+        return None;
+    }
+    d.get(b"PCThaiFont").and_then(Object::as_string).map(PdfString::to_text).map(|name| format!("thai:{name}"))
+}
+
+pub(crate) fn with_font<T>(choice: Option<&str>, run: impl FnOnce() -> Result<T, AnnotError>) -> Result<T, AnnotError> {
+    match choice {
+        None | Some("Helvetica" | "Courier" | "Times") => run(),
+        Some(key) => {
+            let face = key
+                .strip_prefix("thai:")
+                .filter(|n| n.len() <= 1024)
+                .and_then(pdfcraft_fonts::thai_font_named)
+                .ok_or_else(|| AnnotError::Invalid("Selected font unavailable. Choose an installed Thai font.".into()))?;
+            pdfcraft_fonts::with_thai_face(face, run)
+        }
+    }
+}
+
+pub fn set_font(doc: &mut Document, page: usize, index: usize, font: &str, meta: &Meta) -> Result<(), AnnotError> {
+    let (_, r) = annot_ref(doc, page, index)?;
+    unlocked(doc, r)?;
+    let d = annot_dict(doc, r);
+    if d.name(b"Subtype") != Some(b"FreeText") {
+        return Err(AnnotError::Invalid("Only free text supports font changes".into()));
+    }
+    with_font(Some(font), || resize_or_restyle(doc, r, d, None, Some(font), meta))
+}
+
+fn resize_or_restyle(doc: &mut Document, r: ObjRef, d: Dict, size: Option<f64>, font: Option<&str>, meta: &Meta) -> Result<(), AnnotError> {
+    if size.is_some_and(|size| !size.is_finite() || !(1.0..=400.0).contains(&size)) {
         return Err(AnnotError::Invalid("font size must be 1\u{2013}400 pt".into()));
     }
     refuse_foreign_text(doc, &d)?;
@@ -1275,7 +1315,11 @@ pub fn set_font_size(doc: &mut Document, page: usize, index: usize, size: f64, m
     let drawn = text_style::text_style(&d, text_style::dr_face(doc, &d));
     let before = d;
     doc.update_dict(r, |d| {
-        restyle_text(d, TextStyle { size, ..drawn });
+        if let Some(font) = font {
+            apply_font(d, drawn, font);
+        } else {
+            restyle_text(d, TextStyle { size: size.unwrap_or(drawn.size), ..drawn });
+        }
         touch(d, meta);
     })?;
     let text = text_value(doc, &annot_dict(doc, r), b"Contents").unwrap_or_default();
@@ -1296,6 +1340,23 @@ pub fn set_font_size(doc: &mut Document, page: usize, index: usize, size: f64, m
         doc.set(r, Object::Dict(before));
     }
     result
+}
+
+pub(crate) fn apply_font(d: &mut Dict, mut style: TextStyle, font: &str) {
+    if let Some(name) = font.strip_prefix("thai:") {
+        d.set(b"PCThaiFont".to_vec(), PdfString::text(name));
+        restyle_text(d, style);
+    } else {
+        d.remove(b"PCThaiFont");
+        style.face = match font {
+            "Times" => Std14::TimesRoman,
+            "Courier" => Std14::Courier,
+            _ => Std14::Helvetica,
+        };
+        let border = appearance::da_border(d);
+        d.remove(b"DA");
+        restyle_text_bordered(d, style, border);
+    }
 }
 
 /// Whether a comment has a fill: `/IC` for shapes, `/C` for FreeText (§12.5.6).

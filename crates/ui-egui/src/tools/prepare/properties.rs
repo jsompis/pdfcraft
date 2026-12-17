@@ -200,16 +200,12 @@ fn appearance_tab(ui: &mut egui::Ui, d: &mut FieldDraft, recent: &RecentColours,
     }
     number_row(ui, "font-size", tl!("Font Size:"), &mut d.font_size, 2.0..=100.0, Some(tl!("pt")), !auto);
     let Some(l) = d.look.as_mut() else { return };
-    let current_label = if d.standard_font {
-        l.font.label().to_string()
-    } else {
-        pdfcraft_fonts::active_thai_font_entry().map(|e| e.name).unwrap_or_else(|| l.font.label().to_string())
-    };
+    let current_label = d.thai_font.clone().unwrap_or_else(|| l.font.label().to_string());
     Field::new(tl!("Font:")).id_salt("font").show(ui, |ui, _| {
         if let Some(sel) = crate::font_combo::font_combo_box(ui, "field-font", &current_label, Some(140.0)) {
             match sel {
                 crate::font_combo::FontSelection::Standard(name) => {
-                    d.standard_font = true;
+                    d.thai_font = None;
                     if name == "Times" {
                         l.font = FieldFont::Times;
                     } else if name == "Courier" {
@@ -219,19 +215,14 @@ fn appearance_tab(ui: &mut egui::Ui, d: &mut FieldDraft, recent: &RecentColours,
                     }
                 }
                 crate::font_combo::FontSelection::Thai(entry) => {
-                    d.standard_font = false;
-                    d.font_changed = true;
+                    d.thai_font = Some(entry.name);
                     if entry.family.contains("Mono") || entry.family.contains("Typewriter") {
                         l.font = FieldFont::Courier;
                     } else {
                         l.font = FieldFont::Helvetica;
                     }
                 }
-                crate::font_combo::FontSelection::Installed(_) => {
-                    d.standard_font = false;
-                    d.font_changed = true;
-                    l.font = FieldFont::Helvetica;
-                }
+                crate::font_combo::FontSelection::Installed(_) => {}
             }
         }
     });

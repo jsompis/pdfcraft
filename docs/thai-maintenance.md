@@ -29,7 +29,7 @@ GitHub's Fork button. Repository Actions/settings, releases, tags and upstream
 publication are outside this maintenance procedure. The separately authorized
 GitHub default change does not grant the entrypoint settings authority.
 
-## Current qualification
+## Historical qualification of patches 0001 and 0002
 
 The entrypoint was exercised on a fresh v0.23.2 candidate: both mailbox patches
 applied and its feature tree matched the previously qualified exact-base tree.
@@ -93,7 +93,7 @@ python3 tools/thai_maintenance.py prepare \
 ```
 
 `prepare` verifies remotes, locks, clean state, tag identity, source/fix pins and
-both raw patch checksums. It fetches only the explicit tag, creates a NEW
+all raw patch checksums. It fetches only the explicit tag, creates a NEW
 worktree/branch, runs `git apply --check` followed by `git am --3way` in order, then
 commits maintenance metadata separately. It checks the exact feature tree on
 v0.23.2 and refuses printing, source agent/config and workflow changes.
@@ -120,11 +120,19 @@ python3 tools/thai_maintenance.py verify \
   --target-dir /absolute/projects/pdfcraft-build-cache
 ```
 
-This runs three exact library cases locally with `--locked --profile low-disk`:
+The first three focused cases run locally with `--locked --profile low-disk`:
 default build-hint versus runtime-directory discovery; actual Thai Fill & Sign /
 FreeText TextBox appearance, save/reopen and raster rendering with a required
 nonempty face; and Greek/Cyrillic Add Text save/reopen fallback. Zero selected tests,
 ignored tests or a missing positive Thai fixture cannot pass qualification.
+Patch 0003 adds the full font library suite, per-object FreeText and field
+font round trips, font undo/redo, and a forced empty runtime directory for
+the missing-font path. The two selection checks require an actual discovered
+font under the supplied input. Add Text wrapping and matching-subset edits bring the total to ten required logs.
+The full font suite uses the supplied fonts at runtime with no embedded faces.
+Use a manifest with Noto Sans Thai for the OpenType and tall-ink checks.
+Earlier receipts document the two-patch revision only.
+
 Source-bound receipts and hashed command logs are retained under the common Git
 directory's `thai-maintenance/`, with the licensed input file hashes and rendered
 PDF artifacts. The ordinary Cargo cache is used; no installer/global package or

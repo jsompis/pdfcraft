@@ -7767,3 +7767,23 @@ fn page_scripts_are_the_pages_own_then_each_annotations_in_order() {
     assert_eq!(got, [(None, "close()"), (Some("anim"), "stop();")], "a URI action is not a script");
     assert!(page_scripts(&doc, 1, PageEvent::Open).is_empty(), "no such page");
 }
+
+#[test]
+fn thai_face_is_saved_per_field_and_can_be_reset() {
+    let mut doc = one_page();
+    add_field(&mut doc, 0, [50., 650., 250., 690.], &NewField::Text { multiline: false }, Some("name")).unwrap();
+    let change = |name| FieldProps { thai_font: Some(name), ..Default::default() };
+    assert!(set_props(&mut doc, "name", &change(Some("/unknown.ttf".into()))).is_err());
+    if let Some(entry) = pdfcraft_fonts::available_thai_fonts().first() {
+        eprintln!("qualified font selection");
+        set_props(&mut doc, "name", &change(Some(entry.name.clone()))).unwrap();
+        set_value(&mut doc, "name", &FieldValue::Text("น้ำ 9 ๙".into())).unwrap();
+        let mut doc = reopen(&doc);
+        let all = fields(&doc);
+        let f = field(&all, "name");
+        assert_eq!(appearance::thai_font_name(&doc, f).as_ref(), Some(&entry.name));
+        assert!(ap(&doc, &f.widgets[0]).contains("/PCTh"));
+        set_props(&mut doc, "name", &change(None)).unwrap();
+        assert!(appearance::thai_font_name(&doc, field(&fields(&doc), "name")).is_none());
+    }
+}

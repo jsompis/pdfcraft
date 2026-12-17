@@ -36,11 +36,27 @@ discovery to that directory. CRAFT_FONTS_DIR is only an optional build hint;
 it does not suppress ordinary app/system discovery. The supplemental default
 TextBox fix and its evidence are documented in docs/thai-textbox-repair.md.
 
-The selection remains process-global (as in the source branch), not a
-per-document font preference; concurrent switching during rendering needs
-further qualification. Font bytes are held for process lifetime. Arbitrary
-installed-font licensing remains the user's responsibility for their exports.
-Changing the active face does not rewrite existing PDF resources.
+## Desktop defaults and saved selections
+
+Patch 0003 prefers installed TH Sarabun New Regular for Thai text, including
+builds with an optional craft-fonts checkout. Install the typeface locally.
+No copy is distributed. Explicit runtime file and directory overrides take
+precedence. Without TH Sarabun New, the optional embedded face or a discovered
+face with coverage for marks and digits provides fallback. Standard PDF
+fonts still draw Latin runs. Existing text keeps its source face.
+
+FreeText and text/combo field choices store a display name in /PCThaiFont,
+never an absolute path. Editing uses the selected local face with a scoped
+shaping cache. A missing face can require reselection. Fill & Sign and page
+marks keep separate defaults in each open document view. Dynamically loaded
+font programs are interned for the static font API with a 128 MiB / 128-face
+limit per process. The low-level registration API remains process-wide.
+
+For a local default check with TH Sarabun New installed, run
+`PDFCRAFT_TEST_EXPECT_FAMILY="TH Sarabun New" cargo test --locked -p pdfcraft-fonts --lib -- --test-threads=1`.
+The legacy TH Sarabun New face has different vertical metrics and can lack
+OpenType mark anchors. The tall-ink and GPOS regression cases need an
+additional reference such as Noto Sans Thai in the build or font search path.
 
 ## Validation boundary
 

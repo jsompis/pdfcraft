@@ -313,6 +313,16 @@ pub(crate) fn on_side(rect: [f64; 4], side: Side, end: [f64; 2]) -> bool {
 
 /// Add a comment; returns its index in the page's `/Annots`.
 pub fn add_annotation(doc: &mut Document, new: &NewAnnotation, meta: &Meta) -> Result<usize, AnnotError> {
+    add_inner(doc, new, meta, None)
+}
+
+pub fn add_text_with_font(doc: &mut Document, new: &NewAnnotation, font: &str, meta: &Meta) -> Result<usize, AnnotError> {
+    if !matches!(new.shape, Shape::Typewriter { .. } | Shape::TextBox { .. } | Shape::Callout { .. }) {
+        return Err(AnnotError::Invalid("Expected free text".into()));
+    }
+    crate::modify::with_font(Some(font), || add_inner(doc, new, meta, Some(font)))
+}
+fn add_inner(doc: &mut Document, new: &NewAnnotation, meta: &Meta, font: Option<&str>) -> Result<usize, AnnotError> {
     let page = page_ref(doc, new.page)?;
     let style = &new.style;
     validate_style(style)?;
@@ -501,7 +511,20 @@ pub fn add_annotation(doc: &mut Document, new: &NewAnnotation, meta: &Meta) -> R
                 d.set(b"C".to_vec(), rgb(f));
             }
             border(&mut d);
-            rich_text(&mut d);
+            if font.is_none()
+                && new.contents.chars().any(pdfcraft_fonts::shaped_text::is_thai)
+                && let Some(entry) = pdfcraft_fonts::active_thai_font_entry()
+                && entry.name == "TH Sarabun New"
+                && pdfcraft_fonts::thai_font_named(&entry.name).is_some()
+            {
+                d.set(b"PCThaiFont".to_vec(), PdfString::text(&entry.name));
+            }
+            if let Some(font) = font {
+                let style = crate::text_style::text_style(&d, None);
+                crate::modify::apply_font(&mut d, style, font);
+            } else {
+                rich_text(&mut d);
+            }
             if !matches!(new.shape, Shape::Callout { .. }) {
                 // The text is laid out for the page as displayed, like a stamp's label.
                 let turn = pdfcraft_model::pages(doc).get(new.page).map_or(0, |p| p.rotation(doc));

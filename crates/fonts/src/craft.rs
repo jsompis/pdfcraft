@@ -107,12 +107,6 @@ fn with_loaded_thai_cache_read<R>(f: impl FnOnce(&std::collections::HashMap<std:
     lock.as_ref().map(f)
 }
 
-fn with_loaded_thai_cache_write(f: impl FnOnce(&mut std::collections::HashMap<std::path::PathBuf, &'static CraftFont>)) {
-    let mut lock = LOADED_THAI_CACHE.write().unwrap_or_else(|e| e.into_inner());
-    let map = lock.get_or_insert_with(std::collections::HashMap::new);
-    f(map);
-}
-
 fn get_discovered_thai_fonts() -> Option<Vec<ThaiFontEntry>> {
     DISCOVERED_THAI_FONTS.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
@@ -208,10 +202,44 @@ pub fn font_directories() -> Vec<std::path::PathBuf> {
 }
 
 fn thai_face(bytes: &[u8]) -> Option<(u32, skrifa::FontRef<'_>)> {
-    (0..16).find_map(|index| {
-        let face = skrifa::FontRef::from_index(bytes, index).ok()?;
-        face.charmap().map('ก').map(|_| (index, face))
-    })
+    (0..16)
+        .map_while(|index| skrifa::FontRef::from_index(bytes, index).ok().map(|face| (index, face)))
+        .filter(|(_, face)| face.charmap().map('ก').is_some())
+        .max_by_key(|(index, face)| {
+            let regular = face.localized_strings(skrifa::string::StringId::SUBFAMILY_NAME).any(|v| v.to_string().eq_ignore_ascii_case("Regular"));
+            (complete_thai_face(face), regular, std::cmp::Reverse(*index))
+        })
+}
+
+fn complete_thai_face(face: &skrifa::FontRef<'_>) -> bool {
+    use skrifa::MetadataProvider as _;
+    let map = face.charmap();
+    "กขฎญฏฐปฟอำิีึืุูเแ่้๊๋์ 0123456789๐๑๒๓๔๕๖๗๘๙".chars().all(|c| map.map(c).is_some())
+}
+
+/// Resolve a saved display name only against locally discovered fonts. A PDF never supplies a path.
+pub fn thai_font_named(name: &str) -> Option<&'static CraftFont> {
+    if let Some(face) = CRAFT_FONTS.iter().find(|f| f.has_script("Thai") && format!("{} {}", f.family, f.style) == name) {
+        return Some(face);
+    }
+    let entry = available_thai_fonts().into_iter().find(|e| e.name == name)?;
+    load_entry(&entry).ok()
+}
+
+thread_local! {
+    static LOCAL_FACE: std::cell::Cell<Option<&'static CraftFont>> = const { std::cell::Cell::new(None) };
+}
+
+/// Scope the font to one layout or appearance, including nested operations and unwinding.
+pub fn with_thai_face<T>(face: &'static CraftFont, draw: impl FnOnce() -> T) -> T {
+    struct Restore(Option<&'static CraftFont>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            LOCAL_FACE.set(self.0);
+        }
+    }
+    let _restore = Restore(LOCAL_FACE.replace(Some(face)));
+    draw()
 }
 
 /// Inspect font bytes and extract family name, style, and whether Thai script ('\u{0E01}') is covered.
@@ -228,20 +256,7 @@ fn inspect_font_metadata(bytes: &[u8]) -> Option<(String, String, bool)> {
     let family = get_name(skrifa::string::StringId::FAMILY_NAME).unwrap_or_else(|| "Thai Font".into());
     let style = get_name(skrifa::string::StringId::SUBFAMILY_NAME).unwrap_or_else(|| "Regular".into());
 
-    let mut has_thai = f.charmap().map('\u{0E01}').is_some();
-    if !has_thai {
-        for idx in 1..16 {
-            if let Ok(sub) = skrifa::FontRef::from_index(bytes, idx) {
-                if sub.charmap().map('\u{0E01}').is_some() {
-                    has_thai = true;
-                    break;
-                }
-            } else {
-                break;
-            }
-        }
-    }
-    Some((family, style, has_thai))
+    Some((family, style, true))
 }
 
 fn scan_dir_recursive(dir: &std::path::Path, depth: usize, entries: &mut Vec<ThaiFontEntry>) {
@@ -298,16 +313,16 @@ fn scan_thai_fonts_from_dirs() -> Vec<ThaiFontEntry> {
         scan_dir_recursive(&dir, 0, &mut entries);
     }
 
-    // Sort entries:
-    // 1. Sarabun Regular (bundled default font)
-    // 2. TlwgTypewriter.ttf (TLWG Typewriter monospace)
-    // 3. Other monospace styles
-    // 4. Alphabetical by family, then style (Regular before Bold/Italic)
     entries.sort_by(|a, b| {
-        let a_is_sarabun = a.family.eq_ignore_ascii_case("Sarabun") && a.style.eq_ignore_ascii_case("Regular");
-        let b_is_sarabun = b.family.eq_ignore_ascii_case("Sarabun") && b.style.eq_ignore_ascii_case("Regular");
-        if a_is_sarabun != b_is_sarabun {
-            return b_is_sarabun.cmp(&a_is_sarabun);
+        let preferred = |e: &ThaiFontEntry| match e.family.as_str() {
+            "TH Sarabun New" if e.style.eq_ignore_ascii_case("Regular") => 0,
+            "Sarabun" if e.style.eq_ignore_ascii_case("Regular") => 1,
+            "Noto Sans Thai" if e.style.eq_ignore_ascii_case("Regular") => 2,
+            _ => 3,
+        };
+        let priority = preferred(a).cmp(&preferred(b));
+        if !priority.is_eq() {
+            return priority;
         }
         let a_is_default = a.file_name.eq_ignore_ascii_case("TlwgTypewriter.ttf");
         let b_is_default = b.file_name.eq_ignore_ascii_case("TlwgTypewriter.ttf");
@@ -341,7 +356,7 @@ fn scan_thai_fonts_from_dirs() -> Vec<ThaiFontEntry> {
 }
 
 /// Scan all font directories for Thai `.ttf` and `.otf` fonts and return a list of available entries.
-/// Results are sorted with `Sarabun-Regular.ttf` as the default first option, followed by `TlwgTypewriter.ttf`.
+/// Results are sorted with TH Sarabun New Regular first, followed by Sarabun and Noto Sans Thai.
 pub fn available_thai_fonts() -> Vec<ThaiFontEntry> {
     if let Some(cached) = get_discovered_thai_fonts() {
         return cached;
@@ -366,28 +381,59 @@ pub fn load_custom_thai_font_named(bytes: Vec<u8>, family: String, style: String
         return Err(crate::GlyphError::NoFont);
     }
     let (index, _) = thai_face(&bytes).ok_or(crate::GlyphError::Missing)?;
+    // EmbeddedFace exposes static slices. Intern identical programs and bound their total lifetime cost.
+    static POOL: std::sync::Mutex<Vec<&'static CraftFont>> = std::sync::Mutex::new(Vec::new());
+    let mut pool = POOL.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(f) = pool.iter().find(|f| f.family == family && f.style == style && f.bytes == bytes) {
+        return Ok(f);
+    }
+    if pool.len() >= 128 || family.len() > 512 || style.len() > 512 || pool.iter().map(|f| f.bytes.len()).sum::<usize>() + bytes.len() > (128 << 20) {
+        return Err(crate::GlyphError::TooComplex);
+    }
     let family_str = Box::leak(family.into_boxed_str()) as &'static str;
     let style_str = Box::leak(style.into_boxed_str()) as &'static str;
     let leaked_bytes = Box::leak(bytes.into_boxed_slice());
     let font = Box::leak(Box::new(EmbeddedFace { family: family_str, style: style_str, scripts: &["Thai"], index, bytes: leaked_bytes, role: None }));
+    pool.push(font);
+    Ok(font)
+}
+
+fn read_font(path: &std::path::Path) -> Result<Vec<u8>, crate::GlyphError> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).map_err(|_| crate::GlyphError::NoFont)?;
+    if !file.metadata().is_ok_and(|m| m.is_file() && m.len() <= 64 << 20) {
+        return Err(crate::GlyphError::NoFont);
+    }
+    let mut bytes = Vec::new();
+    file.take((64 << 20) + 1).read_to_end(&mut bytes).map_err(|_| crate::GlyphError::NoFont)?;
+    if bytes.len() > 64 << 20 {
+        return Err(crate::GlyphError::NoFont);
+    }
+    Ok(bytes)
+}
+
+fn load_entry(entry: &ThaiFontEntry) -> Result<&'static CraftFont, crate::GlyphError> {
+    let path = entry.path.canonicalize().map_err(|_| crate::GlyphError::NoFont)?;
+    if let Some(Some(font)) = with_loaded_thai_cache_read(|map| map.get(&path).copied()) {
+        return Ok(font);
+    }
+    let bytes = read_font(&path)?;
+    let mut guard = LOADED_THAI_CACHE.write().unwrap_or_else(|e| e.into_inner());
+    let map = guard.get_or_insert_with(std::collections::HashMap::new);
+    if let Some(font) = map.get(&path) {
+        return Ok(font);
+    }
+    if map.len() >= 128 {
+        return Err(crate::GlyphError::TooComplex);
+    }
+    let font = load_custom_thai_font_named(bytes, entry.family.clone(), entry.style.clone())?;
+    map.insert(path, font);
     Ok(font)
 }
 
 /// Set the active Thai font using a `ThaiFontEntry`.
 pub fn set_active_thai_font_entry(entry: &ThaiFontEntry) -> Result<&'static CraftFont, crate::GlyphError> {
-    if let Some(Some(font)) = with_loaded_thai_cache_read(|map| map.get(&entry.path).copied()) {
-        set_active_thai_font(Some(font));
-        set_active_thai_entry(Some(entry.clone()));
-        crate::shaping::invalidate_thai_cache();
-        return Ok(font);
-    }
-
-    let bytes = std::fs::read(&entry.path).map_err(|_| crate::GlyphError::NoFont)?;
-    let font = load_custom_thai_font_named(bytes, entry.family.clone(), entry.style.clone())?;
-
-    with_loaded_thai_cache_write(|map| {
-        map.insert(entry.path.clone(), font);
-    });
+    let font = load_entry(entry)?;
     set_active_thai_font(Some(font));
     set_active_thai_entry(Some(entry.clone()));
     crate::shaping::invalidate_thai_cache();
@@ -417,7 +463,7 @@ pub fn set_active_thai_font_by_path(path: impl AsRef<std::path::Path>) -> Result
     if let Some(entry) = list.iter().find(|e| e.path == path_ref) {
         return set_active_thai_font_entry(entry);
     }
-    let bytes = std::fs::read(path_ref).map_err(|_| crate::GlyphError::NoFont)?;
+    let bytes = read_font(path_ref)?;
     let (family, style, has_thai) = inspect_font_metadata(&bytes).ok_or(crate::GlyphError::NoFont)?;
     if !has_thai {
         return Err(crate::GlyphError::Missing);
@@ -509,22 +555,35 @@ fn auto_init_thai_font() -> Option<&'static CraftFont> {
     // 2. Discover available fonts from font directories
     let list = available_thai_fonts();
 
-    // Default to Sarabun (OFL-1.1 bundled font)
-    if let Some(entry) = list.iter().find(|e| e.family.eq_ignore_ascii_case("Sarabun") && e.style.eq_ignore_ascii_case("Regular"))
-        && let Ok(font) = set_active_thai_font_entry(entry)
+    // TH Sarabun New uses legacy shaping on some systems. Do not require GPOS
+    // for that known face. Preserve a directory override even in a packaged build.
+    if let Some(entry) = list.first().filter(|e| e.family == "TH Sarabun New" && e.style.eq_ignore_ascii_case("Regular"))
+        && let Ok(font) = load_entry(entry)
+        && thai_face(font.bytes).is_some_and(|(_, face)| complete_thai_face(&face))
+        && set_active_thai_font_entry(entry).is_ok()
     {
         return Some(font);
     }
-
-    // Next try TlwgTypewriter.ttf as monospace option
-    if let Some(entry) = list.iter().find(|e| e.file_name.eq_ignore_ascii_case("TlwgTypewriter.ttf"))
-        && let Ok(font) = set_active_thai_font_entry(entry)
+    if ["PDFCRAFT_FONTS_DIR", "PDFCRAFT_THAI_FONTS_DIR"].iter().all(|key| std::env::var_os(key).is_none())
+        && let Some(font) = CRAFT_FONTS.iter().find(|f| f.has_script("Thai"))
     {
         return Some(font);
     }
-
-    // Next try any TlwgTypewriter
-    if let Some(entry) = list.iter().find(|e| e.family.eq_ignore_ascii_case("TlwgTypewriter") || e.family.eq_ignore_ascii_case("Tlwg Typewriter"))
+    // Prefer complete faces with OpenType mark positioning.
+    let mut fallback = None;
+    for entry in &list {
+        let Ok(bytes) = read_font(&entry.path) else { continue };
+        let Some((_, face)) = thai_face(&bytes) else { continue };
+        if complete_thai_face(&face) {
+            fallback.get_or_insert(entry);
+            if crate::source_shaping::positions_thai_marks(&face)
+                && let Ok(font) = set_active_thai_font_entry(entry)
+            {
+                return Some(font);
+            }
+        }
+    }
+    if let Some(entry) = fallback
         && let Ok(font) = set_active_thai_font_entry(entry)
     {
         return Some(font);
@@ -647,9 +706,13 @@ pub fn ui_thai_fonts() -> Vec<&'static CraftFont> {
 }
 
 pub fn document_thai_font() -> Option<&'static CraftFont> {
+    if let Some(f) = LOCAL_FACE.get() {
+        return Some(f);
+    }
     if let Some(f) = get_active_thai_font() {
         return Some(f);
     }
+    #[cfg(target_arch = "wasm32")]
     if let Some(f) = CRAFT_FONTS.iter().find(|f| f.has_script("Thai")) {
         return Some(f);
     }
@@ -667,6 +730,9 @@ pub fn document_thai_font() -> Option<&'static CraftFont> {
             return None;
         }
         if let Some(f) = auto_init_thai_font() {
+            if get_active_thai_font().is_none() {
+                set_active_thai_font(Some(f));
+            }
             return Some(f);
         }
         THAI_DISCOVERY_ATTEMPTED.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -1012,6 +1078,28 @@ mod tests {
             assert_eq!(ui.first().map(|f| f.family), Some("BIZ UDPGothic"));
         }
         assert_eq!(document_japanese_font().map(|f| f.family), Some("Shippori Mincho"));
+    }
+
+    #[test]
+    fn default_thai_face_shapes_mixed_numbers_and_restores_scopes() {
+        let _guard = THAI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(font) = document_thai_font() else {
+            assert!(crate::shape_thai("น้ำ").is_err());
+            return;
+        };
+        if let Ok(expected) = std::env::var("PDFCRAFT_TEST_EXPECT_FAMILY") {
+            assert_eq!(font.family, expected);
+        }
+        let text = "ระดับ 9 ๙ น้ำ";
+        let before = crate::shape_thai(text).unwrap();
+        let other = load_custom_thai_font_named(font.bytes.to_vec(), "Scope".into(), "Regular".into()).unwrap();
+        assert!(std::ptr::eq(other, load_custom_thai_font_named(font.bytes.to_vec(), "Scope".into(), "Regular".into()).unwrap()));
+        with_thai_face(other, || {
+            assert!(std::ptr::eq(document_thai_font().unwrap(), other));
+            assert_eq!(before, crate::shape_thai(text).unwrap());
+        });
+        assert!(std::ptr::eq(document_thai_font().unwrap(), font));
+        assert_eq!(before, crate::shape_thai(text).unwrap());
     }
 
     #[test]

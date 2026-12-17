@@ -47,25 +47,23 @@ impl ShapedScript {
 
 static FACE: OnceLock<Option<std::sync::Arc<(FontRef<'static>, ShaperData)>>> = OnceLock::new();
 static HEBREW: OnceLock<Option<std::sync::Arc<(FontRef<'static>, ShaperData)>>> = OnceLock::new();
-static THAI: std::sync::RwLock<Option<std::sync::Arc<(FontRef<'static>, ShaperData)>>> = std::sync::RwLock::new(None);
 static LATIN: OnceLock<Option<std::sync::Arc<(FontRef<'static>, ShaperData)>>> = OnceLock::new();
-static THAI_SCALE: std::sync::RwLock<Option<f64>> = std::sync::RwLock::new(None);
-
-/// Invalidate the cached Thai shaper data when a new custom Thai font is registered or loaded.
+type ThaiData = std::sync::Arc<(FontRef<'static>, ShaperData)>;
+thread_local! {
+    static THAI: std::cell::RefCell<Option<(&'static crate::CraftFont, ThaiData)>>=const{std::cell::RefCell::new(None)};
+    static THAI_SCALE: std::cell::Cell<Option<(&'static crate::CraftFont,f64)>>=const{std::cell::Cell::new(None)};
+}
 pub fn invalidate_thai_cache() {
-    if let Ok(mut lock) = THAI.write() {
-        *lock = None;
-    }
-    if let Ok(mut lock) = THAI_SCALE.write() {
-        *lock = None;
-    }
+    THAI.set(None);
+    THAI_SCALE.set(None);
 }
 
 /// The scale factor applied to Arabic numerals ('0'..='9') in Thai text so that their rendered
 /// height matches the Thai base consonant height (such as 'ก').
 pub fn thai_digit_scale() -> f64 {
-    if let Ok(lock) = THAI_SCALE.read()
-        && let Some(scale) = *lock
+    let Some(asset) = crate::document_thai_font() else { return 1.0 };
+    if let Some((f, scale)) = THAI_SCALE.get()
+        && std::ptr::eq(f, asset)
     {
         return scale;
     }
@@ -95,9 +93,7 @@ pub fn thai_digit_scale() -> f64 {
 
     let scale = if digit_top > thai_top && thai_top > 0.0 { (thai_top / digit_top).clamp(0.4, 1.0) } else { 1.0 };
 
-    if let Ok(mut lock) = THAI_SCALE.write() {
-        *lock = Some(scale);
-    }
+    THAI_SCALE.set(Some((asset, scale)));
     scale
 }
 
@@ -125,23 +121,14 @@ fn face(script: ShapedScript) -> Option<std::sync::Arc<(FontRef<'static>, Shaper
             })
             .clone(),
         ShapedScript::Thai => {
-            if let Ok(lock) = THAI.read()
-                && let Some(cached) = lock.as_ref()
-            {
-                return Some(cached.clone());
+            let asset = script.font()?;
+            if let Some(data) = THAI.with_borrow(|v| v.as_ref().filter(|(f, _)| std::ptr::eq(*f, asset)).map(|(_, d)| d.clone())) {
+                return Some(data);
             }
-            let font_asset = script.font()?;
-            let font = (0..16)
-                .find_map(|idx| {
-                    let f = FontRef::from_index(font_asset.bytes, idx).ok()?;
-                    f.charmap().map('\u{0E01}').map(|_| f)
-                })
-                .or_else(|| FontRef::new(font_asset.bytes).ok())?;
+            let font = FontRef::from_index(asset.bytes, asset.index).ok()?;
             let data = ShaperData::new(&font);
             let arc = std::sync::Arc::new((font, data));
-            if let Ok(mut lock) = THAI.write() {
-                *lock = Some(arc.clone());
-            }
+            THAI.set(Some((asset, arc.clone())));
             Some(arc)
         }
     }

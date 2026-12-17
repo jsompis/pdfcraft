@@ -655,10 +655,26 @@ mod tests {
         }
         assert_eq!((first_undrawable("ชื่อ: น้ำ\nOK"), thai_refusal("ชื่อ: น้ำ")), (None, None));
         assert_eq!(first_undrawable("น้ำ ☃"), Some('☃'));
-        // Stacked marks reach above the em box's 0.9, a descender below its 0.3.
-        let [_, top] = thai_reach("น้ำ").unwrap();
-        let [bottom, _] = thai_reach("ฎู").unwrap();
-        assert!(top > 0.95 && bottom < -0.35, "{top} {bottom}");
+        // Test the actual face against its own base ink. TH Sarabun New has a
+        // smaller design than the tall reference used for the clipping regression.
+        assert!(thai_reach("น้ำ").unwrap()[1] > thai_reach("น").unwrap()[1]);
+        assert!(thai_reach("ฎู").unwrap()[0] < thai_reach("ฎ").unwrap()[0]);
+        let tall = crate::document_thai_font().unwrap();
+        let tall = if tall.family == "TH Sarabun New" {
+            crate::CRAFT_FONTS
+                .iter()
+                .filter(|f| f.has_script("Thai"))
+                .chain(crate::available_thai_fonts().into_iter().filter_map(|e| crate::thai_font_named(&e.name)))
+                .find(|f| matches!(f.family, "Noto Sans Thai" | "Sukhumvit Set" | "Thonburi"))
+                .expect("overhang test needs a tall Thai reference face")
+        } else {
+            tall
+        };
+        crate::with_thai_face(tall, || {
+            let [_, top] = thai_reach("น้ำ").unwrap();
+            let [bottom, _] = thai_reach("ฎู").unwrap();
+            assert!(top > 0.95 && bottom < -0.35, "{top} {bottom}");
+        });
         let pieces = thai_pieces("ชื่อ: บุญฤทธิ์ 12").unwrap();
         assert!(
             matches!(&pieces[..], [Piece::Shaped(_), Piece::Latin(a), Piece::Shaped(_), Piece::Latin(b), Piece::Shaped(_)] if a == ": " && b == " ")
