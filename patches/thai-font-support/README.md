@@ -5,7 +5,7 @@ The maintained branch is **thai-support**; see
 The branch name is reusable; the currently qualified base remains **v0.23.2**.
 Future versions, including the documentation's v0.24.0 example, are untested.
 
-Apply **all three** patches in `series` order. Patch 0001 alone contains the known
+Apply **all four** patches in `series` order. Patch 0001 alone contains the known
 default text-box discovery regression; patch 0002 restores the working source
 fork's optional-build-hint behavior. A build-time CRAFT_FONTS_DIR hint no longer
 suppresses app/system runtime directories. Explicit PDFCRAFT runtime directory
@@ -60,8 +60,10 @@ git apply --check "$PATCH_DIR/0002-restore-default-thai-textbox-discovery.patch"
 git am --3way "$PATCH_DIR/0002-restore-default-thai-textbox-discovery.patch"
 git apply --check "$PATCH_DIR/0003-th-sarabun-new-and-local-font-selection.patch"
 git am --3way "$PATCH_DIR/0003-th-sarabun-new-and-local-font-selection.patch"
+git apply --check "$PATCH_DIR/0004-default-new-text-to-16pt.patch"
+git am --3way "$PATCH_DIR/0004-default-new-text-to-16pt.patch"
 git rev-parse 'HEAD^{tree}'
-# 73b4392b257c9cf9fdccadd4b11a2537a400c0cc on the exact base, before metadata
+# 57ea07b086c8599aeb815e5d1f57b1285d821b77 on the exact base, before metadata
 ```
 
 Stop on rejected context. Preserve work; resolve owned conflicts explicitly and

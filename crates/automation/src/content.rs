@@ -177,7 +177,7 @@ impl Automation {
             }
             (None, None) => return Err(bad("pass at [x, y] (the text's top-left) or rect")),
         };
-        let mut t = AddedText { rect, text: a.str("text")?.to_string(), ..AddedText::default() };
+        let mut t = AddedText { rect, text: a.str("text")?.to_string(), size: pdfcraft_engine::DEFAULT_NEW_TEXT_SIZE, ..AddedText::default() };
         style(a, &mut t)?;
         let mut out = self.apply(a, Edit::AddText { page, text: t })?;
         out["index"] = json!(self.doc(a)?.added().iter().filter(|x| x.page == page).count());

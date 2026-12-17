@@ -315,7 +315,7 @@ impl CommentTool {
     fn sample(self) -> Shape {
         match self {
             Self::Note => Shape::Note { at: [0.0; 2], icon: NoteIcon::Comment },
-            Self::TextBox => Shape::TextBox { rect: [0.0; 4], font_size: 12.0 },
+            Self::TextBox => Shape::TextBox { rect: [0.0; 4], font_size: pdfcraft_engine::DEFAULT_NEW_TEXT_SIZE },
             Self::Highlight | Self::Underline | Self::StrikeOut | Self::Squiggly => {
                 Shape::TextMarkup { kind: self.markup().unwrap_or(Markup::Highlight), quads: Vec::new() }
             }

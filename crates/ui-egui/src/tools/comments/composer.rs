@@ -80,7 +80,7 @@ pub(crate) fn composer(ui: &mut egui::Ui, view: &mut DocView, info: &DocInfo, pr
             view.session.comments.tool_done = true;
             let rotation = page_rotation(info, page);
             let border = prefs.style(CommentTool::TextBox).width;
-            let font_size = prefs.font_size(CommentTool::TextBox).unwrap_or(12.0);
+            let font_size = prefs.font_size(CommentTool::TextBox).unwrap_or(pdfcraft_engine::DEFAULT_NEW_TEXT_SIZE);
             let rect = match (size, info.pages.get(page)) {
                 (Some(size), Some(p)) => drawn_text_box_rect(p, c.at, size, &text, font_size, border),
                 _ => text_box_rect(c.at, &text, font_size, rotation),

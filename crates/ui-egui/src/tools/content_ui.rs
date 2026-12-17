@@ -473,7 +473,7 @@ enum Raster {
 
 /// Text style for new text (the panel's Format controls set it).
 pub fn default_style() -> AddedText {
-    AddedText { size: 12.0, ..AddedText::default() }
+    AddedText { size: pdfcraft_engine::DEFAULT_NEW_TEXT_SIZE, ..AddedText::default() }
 }
 
 fn on_page(added: &[Added], page: usize) -> Vec<(usize, &Added)> {

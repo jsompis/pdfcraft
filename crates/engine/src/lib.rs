@@ -99,6 +99,9 @@ pub use pdfcraft_cos::{Algorithm, civil_from_days};
 pub use pdfcraft_create::{
     CONVERTIBLE, CreateError, IMAGE_EXTENSIONS, ImageResolution, OFFICE_EXTENSIONS, SourceKind, TEXT_EXTENSIONS, decode_text, source_kind,
 };
+/// Initial point size for Add Text and Text Box when the user has no saved preference.
+pub const DEFAULT_NEW_TEXT_SIZE: f64 = 16.0;
+
 pub use pdfcraft_edit::added::{
     CHAR_SPACING_LIMIT as ADDED_CHAR_SPACING_LIMIT, paste_place as added_paste_place, paste_rect as added_paste_rect, text_rect as added_text_rect,
     text_width as added_text_width,

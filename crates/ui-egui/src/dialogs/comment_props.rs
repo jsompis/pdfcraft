@@ -276,7 +276,9 @@ fn comment_props_dialog<'b>(
             ParamKind::choice(choices.into_iter().map(|(id, l)| (id, l.into())).collect(), Some("Helvetica".into())),
         )));
         rows.push(PropertyRow::field(
-            Param::number("font_size", tl!("Font size"), 12.0, 0.5, 1).bounds(Some(1.0), Some(400.0)).unit(UnitKind::Points),
+            Param::number("font_size", tl!("Font size"), pdfcraft_engine::DEFAULT_NEW_TEXT_SIZE, 0.5, 1)
+                .bounds(Some(1.0), Some(400.0))
+                .unit(UnitKind::Points),
         ));
     }
     // One opacity for the whole comment, or each part's of its own; a part not drawn is disabled.

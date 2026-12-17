@@ -1156,14 +1156,14 @@ fn a_text_box_is_sized_by_dragging() {
     assert!(near(r, [150.0, 180.0, 250.0, 190.0]), "{r:?}");
 
     // Drags of two and four pixels are clicks: the box fits its text.
-    let fitted = pdfcraft_ui_egui::comments::text_box_rect([0.0, 0.0], "Hi", 12.0, 0);
+    let size = pdfcraft_engine::DEFAULT_NEW_TEXT_SIZE;
     for (text, x, d) in [("Hi", 200.0, 2.0), ("Hi again", 270.0, 4.0)] {
         h.set_option("quick", "freetext").unwrap();
         let p = at(&h, x, 40.0);
         drag(&mut h, p, p + egui::vec2(d, d));
         post_text(&mut h, text);
         let r = rect_of(&h, text).map(f64::from);
-        let fitted = if text == "Hi" { fitted } else { pdfcraft_ui_egui::comments::text_box_rect([0.0, 0.0], text, 12.0, 0) };
+        let fitted = pdfcraft_ui_egui::comments::text_box_rect([0.0, 0.0], text, size, 0);
         assert!((r[2] - r[0] - (fitted[2] - fitted[0])).abs() < 1.0 && (r[3] - r[1] - (fitted[3] - fitted[1])).abs() < 1.0, "{text}: {r:?}");
     }
 }
@@ -1205,11 +1205,12 @@ fn a_dragged_text_box_wraps_inside_its_border() {
         app.comment_prefs.set_width(CommentTool::TextBox, 3.0);
     });
     // Wide enough for "word word" inside a 2 pt padding, not inside 2 + 3 pt.
-    let w = pdfcraft_engine::annot_text::text_width("word word", 12.0) as f32 + 6.0;
+    let size = pdfcraft_engine::DEFAULT_NEW_TEXT_SIZE;
+    let w = pdfcraft_engine::annot_text::text_width("word word", size) as f32 + 6.0;
     drag_pt(&mut h, (20.0, 190.0), (20.0 + w, 180.0));
     post_text(&mut h, "word word");
     let r = rect_of(&h, "word word");
-    assert!((r[3] - r[1] - (2.0 * 14.4 + 2.0 * 5.0 + 2.0)).abs() < 1.0, "two lines inside the border: {r:?}");
+    assert!((r[3] - r[1] - (2.0 * size as f32 * 1.2 + 2.0 * 5.0 + 2.0)).abs() < 1.0, "two lines inside the border: {r:?}");
 }
 
 #[test]
@@ -5221,6 +5222,10 @@ fn properties_dialog_makes_the_text_box_font_size_default() {
             click_pt(&mut h, first);
         }
         post_text(&mut h, "First");
+        if quick == "freetext" {
+            assert_eq!(font_size_of_last(&h).font_size, Some(16.0));
+            assert_eq!(h.state().text_style.size, 16.0);
+        }
         let index = comments(&h).len() - 1;
         open_comment_props(&mut h, 0, index);
         h.run_steps(2);
