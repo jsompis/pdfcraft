@@ -45,6 +45,29 @@ pub fn on_interface_baseline(mut data: FontData) -> FontData {
     data
 }
 
+/// Height above the baseline in em, independent of each font's units per em.
+fn glyph_top(bytes: &[u8], index: u32, ch: char) -> Option<f32> {
+    use skrifa::{
+        MetadataProvider,
+        instance::{LocationRef, Size},
+    };
+    let font = skrifa::FontRef::from_index(bytes, index).ok()?;
+    let id = font.charmap().map(ch)?;
+    let bounds = font.glyph_metrics(Size::new(1.0), LocationRef::default()).bounds(id)?;
+    (bounds.y_max > 0.0).then_some(bounds.y_max)
+}
+
+/// Match short Thai consonants to Inter's lowercase letters in the UI. TH Sarabun
+/// New's ก is only 0.40 em tall. Keep larger faces and PDF point sizes unchanged.
+fn thai_interface_face(bytes: &'static [u8], index: u32) -> FontData {
+    let mut data = on_interface_baseline(FontData::from_static(bytes));
+    data.index = index;
+    if let (Some(target), Some(height)) = (glyph_top(pdfcraft_fonts::INTER_REGULAR, 0, 'x'), glyph_top(bytes, index, 'ก')) {
+        data.tweak.scale = (target / height).clamp(1.0, 1.5);
+    }
+    data
+}
+
 fn own_face(platform: FontPolicyPlatform, name: &str, bytes: &'static [u8]) -> FontData {
     FontData::from_static(bytes).tweak(primary_tweak(platform, name))
 }
@@ -70,9 +93,8 @@ pub fn ui_fonts(lang: Lang) -> UiFonts<'static> {
         .family(Family::named(MEDIUM).weight(500))
         .family(Family::named(SEMIBOLD).weight(600));
     let fonts = if !system_fonts_off && let Some(face) = pdfcraft_fonts::document_thai_font() {
-        let mut data = FontData::from_static(face.bytes);
-        data.index = face.index;
-        fonts.app_face("PdfCraft-Thai", on_interface_baseline(data), &[proportional.clone(), monospace.clone(), medium.clone(), semibold.clone()])
+        let data = thai_interface_face(face.bytes, face.index);
+        fonts.app_face("PdfCraft-Thai", data, &[proportional.clone(), monospace.clone(), medium.clone(), semibold.clone()])
     } else {
         fonts
     };
@@ -138,6 +160,31 @@ mod tests {
         defs.font_data.insert("JetBrainsMono".to_owned(), Arc::new(own_face(platform, "JetBrainsMono", JETBRAINS_MONO)));
         defs.families.insert(FontFamily::Monospace, vec!["JetBrainsMono".to_owned()]);
         defs
+    }
+
+    #[test]
+    fn thai_input_matches_latin_body_height_and_keeps_marks_on_separate_lines() {
+        let Some(face) = pdfcraft_fonts::thai_font_named("TH Sarabun New") else {
+            // This optional system font is not distributed with PdfCraft.
+            return;
+        };
+        if std::env::var_os("PDFCRAFT_SYSTEM_FONTS").is_some_and(|v| v == "0") {
+            return;
+        }
+        let defs = pdfcraft_fonts::with_thai_face(face, || ui_fonts(Lang::EN).stack().flat_definitions());
+        let mut fonts = Fonts::new(TextOptions::default(), defs);
+        for ppp in [1.0, 2.0] {
+            let mut view = fonts.with_pixels_per_point(ppp);
+            let mut layout = |text: &str| view.layout_no_wrap(text.to_owned(), FontId::proportional(14.0), Color32::WHITE);
+            let latin = layout("x").mesh_bounds.height();
+            let thai = layout("ก").mesh_bounds.height();
+            assert!((thai - latin).abs() <= 1.0, "Thai {thai}, Latin {latin}");
+            let lines = layout("xทดสอบกุ\nกี้ทดสอบ");
+            let first = &lines.rows[0];
+            let second = &lines.rows[1];
+            assert!((first.glyphs[0].pos.y - first.glyphs[1].pos.y).abs() <= 1.0);
+            assert!(first.pos.y + first.visuals.mesh_bounds.bottom() <= second.pos.y + second.visuals.mesh_bounds.top());
+        }
     }
 
     #[test]

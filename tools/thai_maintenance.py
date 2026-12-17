@@ -20,7 +20,8 @@ PATCHES = {
     "0001-thai-font-support-v0.23.2.patch": "17198d726ce517e2df0c72302a59048ba2416c56ff6f655e90267864527c93fb",
     "0002-restore-default-thai-textbox-discovery.patch": "6e3b6fda72c67f1b8449d9449de2183da2f196bd92adbe0912981e1182336ffe",
     "0003-th-sarabun-new-and-local-font-selection.patch": "ad3a2f90e6f57bcf1c200627bae8eba469464cd44b857413cfd8792ca81274ec",
-    "0004-default-new-text-to-16pt.patch": "732c2cc045945e99744c71cfb6c4bbf5d940fa56daa4a95dba05df47656e2120"
+    "0004-default-new-text-to-16pt.patch": "732c2cc045945e99744c71cfb6c4bbf5d940fa56daa4a95dba05df47656e2120",
+    "0005-scale-thai-interface-text.patch": "17efd9bd17701a0c77ba2b3ba41a3d7122121e4ca6e05b20730febb96c668374"
 }
 MAINTAINED = [str(PACKAGE), "tools/thai_maintenance.py", "docs/thai-maintenance.md",
               "docs/thai-font-support.md", "thai-maintenance.json"]
@@ -124,7 +125,7 @@ def prepare(args):
         git("am", "--3way", patch, cwd=path)
     feature_tree = git("rev-parse", "HEAD^{tree}", cwd=path)
     if args.expected_base == BASE:
-        require(feature_tree == "57ea07b086c8599aeb815e5d1f57b1285d821b77",
+        require(feature_tree == "755b223b8e6ff696df80abff8948546e36ba1b2e",
                 "Exact-base feature tree changed")
     # Carry maintenance metadata separately, never recursively inside feature patches.
     for name in MAINTAINED:
